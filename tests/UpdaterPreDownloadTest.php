@@ -10,9 +10,6 @@ declare(strict_types=1);
 namespace WPGitHubReleaseUpdater\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
-use PHPUnit\Framework\TestCase;
-use WPGitHubReleaseUpdater\Config;
-use WPGitHubReleaseUpdater\GitHubAPI;
 use WPGitHubReleaseUpdater\Updater;
 use WP_Error;
 use WP_Upgrader;
@@ -20,45 +17,14 @@ use WP_Upgrader;
 /**
  * Phase 2 reliability tests covering the upgrader_pre_download filter.
  */
-class UpdaterPreDownloadTest extends TestCase {
+class UpdaterPreDownloadTest extends UpdaterTestCase {
 
-	private string $plugin_dir;
-	private string $plugin_file;
-	private Config $config;
 	private Updater $updater;
 	private string $package_url;
 
 	protected function setUp(): void {
 		parent::setUp();
-
-		Config::clearAllInstances();
-		WP_Upgrader::reset();
-
-		$GLOBALS['wp_gh_updater_test_options']     = [];
-		$GLOBALS['wp_gh_updater_test_transients']  = [];
-		$GLOBALS['wp_gh_updater_test_error_log']   = [];
-		$GLOBALS['wp_gh_updater_test_actions']     = [];
-		$GLOBALS['wp_gh_updater_test_filters']     = [];
-		$GLOBALS['wp_gh_updater_test_http_response'] = null;
-		$GLOBALS['wp_gh_updater_test_download_url'] = null;
-
-		$this->plugin_dir  = sys_get_temp_dir() . '/wp-gh-updater-predownload-' . uniqid( '', true );
-		$this->plugin_file = $this->plugin_dir . '/predownload-test-plugin.php';
-
-		mkdir( $this->plugin_dir );
-		file_put_contents(
-			$this->plugin_file,
-			"<?php\n/*\nPlugin Name: PreDownload Test Plugin\nVersion: 1.0.0\n*/\n"
-		);
-
-		$this->config = Config::getInstance(
-			$this->plugin_file,
-			[
-				'menu_title'  => 'PreDownload Test Updater',
-				'page_title'  => 'PreDownload Test Settings',
-				'cli_command' => 'predownload-test',
-			]
-		);
+		$this->makeConfig();
 
 		$this->assertTrue( $this->config->saveAccessToken( 'ghp_test_token_for_predownload_predownload_predownload' ) );
 
@@ -79,24 +45,7 @@ class UpdaterPreDownloadTest extends TestCase {
 			]
 		);
 
-		$github_api    = new GitHubAPI( $this->config );
-		$this->updater = new Updater( $this->config, $github_api );
-	}
-
-	protected function tearDown(): void {
-		Config::clearAllInstances();
-		WP_Upgrader::reset();
-		$GLOBALS['wp_gh_updater_test_download_url'] = null;
-		unset( $GLOBALS['wp_gh_updater_test_get_plugin_data'] );
-
-		if ( is_file( $this->plugin_file ) ) {
-			unlink( $this->plugin_file );
-		}
-		if ( is_dir( $this->plugin_dir ) ) {
-			rmdir( $this->plugin_dir );
-		}
-
-		parent::tearDown();
+		$this->updater = $this->makeUpdater();
 	}
 
 	/**
@@ -386,10 +335,6 @@ class UpdaterPreDownloadTest extends TestCase {
 				'plugins' => [ $this->config->getPluginBasename() ],
 			]
 		);
-	}
-
-	private function stubInstalledVersion( string $version ): void {
-		$GLOBALS['wp_gh_updater_test_get_plugin_data'] = static fn(): array => [ 'Version' => $version ];
 	}
 
 	/**

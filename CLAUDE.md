@@ -86,7 +86,7 @@ The cleanups below shipped in `7a3bd8f` for v1.8.1. They are documented here as 
    - Legacy pre-v1.8.1 transients are not registered and expire naturally under the normal cache TTL.
 
 5. **`Config::parsePluginHeaders()` regex clone - deleted.**
-   - `Config::__construct()` now uses WordPress' `get_plugin_data()` parser.
+   - `Config::getPluginHeader()` uses WordPress' `get_plugin_data()` parser, on first use only. `Config` is built on every public page view, so its constructor must not read files or load admin includes.
    - If `get_plugin_data()` is unavailable, load `ABSPATH . 'wp-admin/includes/plugin.php'` and call it. Fail loudly if real WordPress bootstrap is missing.
    - If only generic file headers are needed, use `get_file_data()` after loading the relevant core file.
    - Do not maintain a regex clone of WordPress' plugin header parser.
@@ -198,7 +198,7 @@ Object graph built in `init()` (`src/GitHubUpdaterManager.php`):
   - **Plugin row action link carries data attributes** (`data-wp-gh-release-updater-check`, `data-plugin`, `data-action`, `data-nonce`, `data-ajax-url`) instead of relying on a `window.pluginUpdaterConfig` global. `plugins-page.js` reads from clicked-link data only. This is what isolates multiple bundled copies of the package on the same `plugins.php`.
   - **Settings page hook suffix is stored** (`$this->settings_hook`) from the WordPress menu registration return value. `enqueueScripts()` and `showAdminNotices()` gate on it instead of reconstructing `'tools_page_…'` strings. Don't reintroduce string-concatenation hook checks.
   - **AJAX response payloads run through `Logger::redact()`** before `wp_send_json_*` to scrub token/header/signed-URL leakage from GitHub error bodies.
-- **`CLI`** (`src/CLI.php`) — Registered only when `defined('WP_CLI') && WP_CLI`. Methods named with snake_case (`test_repo`, `check_updates`, `update`, `decrypt_token`) because WP-CLI uses method names as subcommand names — do not rename to camelCase. `decrypt-token` default prints redacted token length + a `--raw` warning; plaintext requires `--raw`. CLI also routes its `WP_CLI::log/error/success` strings through `Logger::redact()` so signed download URLs in `test-repo` / `update --dry` output stay safe.
+- **`CLI`** (`src/CLI.php`) — Registered only when `defined('WP_CLI') && WP_CLI`. Methods named with snake_case (`test_repo`, `check_updates`, `update`, `decrypt_token`) because WP-CLI uses method names as subcommand names — do not rename to camelCase. `decrypt-token` default prints redacted token length + a `--raw` warning; plaintext requires `--raw`. All CLI messages go through `CLI::say()`, which applies `Logger::redact()`, so signed download URLs in `test-repo` / `update --dry` output stay safe.
 - **`Logger`** (`src/Logger.php`) — `error_log` wrapper gated on `WP_DEBUG`. **`Logger::redact()` is the centralized scrubbing seam** — `Logger::log()` runs every message through it before `error_log`. Redaction covers GitHub PAT shapes (`ghp_*`, `github_pat_*`), `Authorization: token/Bearer …`, signed-URL params (`X-Amz-Signature`, `X-Amz-Credential`, `sig`, `jwt`, `access_token`). Call sites: `Updater` (`checkForUpdatesWithApi`, `findDownloadAsset`, `handlePreDownload`, `downloadPrivateAsset`, `fixSourceDirectory`), `Admin` (`ajaxTestRepository`, `ajaxQuickCheckForUpdates`), `GitHubAPI::requestRepository`. Reach for `Logger::log()` rather than `error_log()` directly so debug output stays gated and redacted consistently. Reuse `Logger::redact()` directly when scrubbing strings outside the log path (e.g., AJAX response payloads, WP-CLI stdout).
 
 `GitHubUpdaterManager::activate()` / `deactivate()` / `uninstall()` are the lifecycle hooks the consumer plugin must wire to `register_activation_hook`/etc. — the library cannot register them itself because it has no main plugin file.
@@ -245,11 +245,11 @@ Because every plugin that bundles this library autoloads the same `WPGitHubRelea
 - AJAX JSON response capture (P4) — stubs `wp_send_json_*` to record the payload so AJAX-redaction tests can inspect what would have been sent.
 - Menu/enqueue/screen stubs (P3) — let tests assert which hook suffix the admin page registers under and which assets enqueue on which screen.
 
-Reset the relevant global(s) in `setUp`/`tearDown` rather than introducing real WP. `WP_CLI::error` is stubbed to throw `WPCLITestException` so CLI tests can assert on failure paths.
+`WP_CLI::error` is stubbed to throw `WPCLITestException` so CLI tests can assert on failure paths.
 
-**Reset the `Config` singleton between tests.** Because `Config::getInstance()` caches one instance per plugin file path (`realpath($plugin_file)`), leaking state across cases causes flaky tests. `CLITest::setUp/tearDown` already call `Config::clearAllInstances()` (and `WP_CLI::reset()`); mirror that pattern in any new test that constructs a `Config`, `GitHubUpdaterManager`, or anything downstream.
+**Extend `UpdaterTestCase`, not PHPUnit's `TestCase`.** It gives each test a throwaway plugin file, and resets every stub (`wp_gh_updater_test_reset()` in `tests/constants.php`) and the `Config` instances around each test. Add a new stub global to that reset function. Build objects with `makeConfig()`, `makeUpdater()`, and `makeAdmin()`.
 
-Suite size baseline (as of v1.7.0): **61 tests, 240 assertions**. Tests use PHPUnit 12 attribute syntax (`#[Test]`, `#[DataProvider]`).
+Suite size baseline (as of v1.8.2): **88 tests, 336 assertions**. Tests use PHPUnit 12 attribute syntax (`#[Test]`, `#[DataProvider]`).
 
 ## Coding standards (when writing code)
 

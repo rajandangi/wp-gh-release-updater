@@ -25,41 +25,18 @@ class Config {
 	/** Slug taken from the main plugin file name. */
 	private readonly string $plugin_slug;
 
-	/** Name from the plugin header. */
-	private readonly string $plugin_name;
-
-	/** Version from the plugin header. */
-	private readonly string $plugin_version;
-
-	/** Text domain from the plugin header. */
-	private readonly string $text_domain;
-
-	/** URL of the plugin directory. */
-	private readonly string $plugin_url;
+	/** Database prefix plus plugin slug. */
+	private readonly string $option_prefix;
 
 	/** Path of the main file relative to the plugins directory. */
 	private readonly string $plugin_basename;
 
-	/** URL of this package's source directory. */
-	private readonly string $updater_url;
-
-	/** Database prefix plus plugin slug. */
-	private readonly string $option_prefix;
-
-	/** Parent menu slug. */
-	private readonly string $menu_parent;
-
-	/** Admin menu title. */
-	private readonly string $menu_title;
-
-	/** Admin page title. */
-	private readonly string $page_title;
-
-	/** Capability required to open the settings page. */
-	private readonly string $capability;
-
-	/** Base WP-CLI command, e.g. my-plugin. */
-	private readonly string $cli_command;
+	/**
+	 * Plugin header, or null until something needs it.
+	 *
+	 * @var array<string, mixed>|null
+	 */
+	private ?array $plugin_data = null;
 
 	/**
 	 * Instances keyed by plugin file path, so plugins using this updater do not collide.
@@ -99,11 +76,14 @@ class Config {
 	/**
 	 * Constructor
 	 *
+	 * Runs on every page view, including public pages where the updater does
+	 * nothing, so anything costly is left to the getters.
+	 *
 	 * @param string $plugin_file Main plugin file path (__FILE__ from consuming plugin)
 	 * @param array  $config Configuration options, as documented on GitHubUpdaterManager.
 	 */
-	private function __construct( $plugin_file = null, $config = [] ) {
-		if ( ! $plugin_file || ! file_exists( $plugin_file ) ) {
+	private function __construct( private readonly string $plugin_file, private readonly array $config ) {
+		if ( ! file_exists( $plugin_file ) ) {
 			wp_die( 'GitHub Updater: Invalid plugin file provided' );
 		}
 
@@ -115,53 +95,27 @@ class Config {
 			wp_die( 'GitHub Updater Configuration Error: "page_title" is required' );
 		}
 
-		// WP-CLI may boot this package before admin includes are loaded.
-		if ( ! function_exists( 'get_plugin_data' ) ) {
-			require_once ABSPATH . 'wp-admin/includes/plugin.php';
-		}
-
-		$plugin_data = get_plugin_data( $plugin_file, false, false );
-
 		$this->plugin_slug     = sanitize_title( basename( $plugin_file, '.php' ) );
-		$this->plugin_name     = $plugin_data['Name'] ?? 'Unknown Plugin';
-		$this->plugin_version  = $plugin_data['Version'] ?? '1.0.0';
-		$this->text_domain     = $plugin_data['TextDomain'] ?? $this->plugin_slug;
-		$this->plugin_url      = plugin_dir_url( $plugin_file );
-		$this->plugin_basename = plugin_basename( $plugin_file );
-		$this->updater_url     = $this->resolveUpdaterUrl( $plugin_file );
 		$this->option_prefix   = $GLOBALS['wpdb']->prefix . $this->plugin_slug . '_';
-		$this->menu_parent     = $config['menu_parent'] ?? 'tools.php';
-		$this->menu_title      = $config['menu_title'];
-		$this->page_title      = $config['page_title'];
-		$this->capability      = $config['capability'] ?? 'manage_options';
-		$this->cli_command     = $this->resolveCliCommand( (string) ( $config['cli_command'] ?? '' ) );
+		$this->plugin_basename = plugin_basename( $plugin_file );
 	}
 
 	/**
-	 * Sanitize the requested WP-CLI command path, which may have several words.
+	 * Get a plugin header value. The file is read once, on first use.
 	 *
-	 * Falls back to the plugin directory name, which keeps environments like
-	 * "my-plugin" and "my-plugin-development" apart, and then to the slug.
-	 *
-	 * @param string $requested Requested command path.
+	 * @param string $header Header key, as returned by get_plugin_data().
 	 */
-	private function resolveCliCommand( string $requested ): string {
-		$sanitize  = static fn( string $segment ): string => trim( (string) preg_replace( '/[^a-z0-9_-]+/', '-', strtolower( $segment ) ), '-_' );
-		$segments  = array_map( $sanitize, (array) preg_split( '/\s+/', $requested ) );
-		$directory = dirname( $this->plugin_basename );
-
-		$candidates = [
-			implode( ' ', array_filter( $segments, static fn( string $segment ): bool => '' !== $segment ) ),
-			$sanitize( '.' === $directory ? $this->plugin_slug : $directory ),
-		];
-
-		foreach ( $candidates as $candidate ) {
-			if ( '' !== $candidate ) {
-				return $candidate;
+	private function getPluginHeader( string $header ): ?string {
+		if ( null === $this->plugin_data ) {
+			// WP-CLI may boot this package before admin includes are loaded.
+			if ( ! function_exists( 'get_plugin_data' ) ) {
+				require_once ABSPATH . 'wp-admin/includes/plugin.php';
 			}
+
+			$this->plugin_data = get_plugin_data( $this->plugin_file, false, false );
 		}
 
-		return $this->plugin_slug;
+		return $this->plugin_data[ $header ] ?? null;
 	}
 
 	/** Get plugin slug. */
@@ -171,17 +125,17 @@ class Config {
 
 	/** Get plugin name. */
 	public function getPluginName(): string {
-		return $this->plugin_name;
+		return $this->getPluginHeader( 'Name' ) ?? 'Unknown Plugin';
 	}
 
 	/** Get plugin version. */
 	public function getPluginVersion(): string {
-		return $this->plugin_version;
+		return $this->getPluginHeader( 'Version' ) ?? '1.0.0';
 	}
 
 	/** Get plugin URL. */
 	public function getPluginUrl(): string {
-		return $this->plugin_url;
+		return plugin_dir_url( $this->plugin_file );
 	}
 
 	/** Get updater manager directory. */
@@ -189,9 +143,16 @@ class Config {
 		return trailingslashit( __DIR__ );
 	}
 
-	/** Get updater manager URL. */
+	/**
+	 * Get the URL of this package, which may live in vendor/ or vendor_prefixed/.
+	 */
 	public function getUpdaterUrl(): string {
-		return $this->updater_url;
+		$plugin_dir  = trailingslashit( wp_normalize_path( self::resolvePath( dirname( $this->plugin_file ) ) ) );
+		$updater_dir = trailingslashit( wp_normalize_path( self::resolvePath( __DIR__ ) ) );
+
+		return str_starts_with( $updater_dir, $plugin_dir )
+			? $this->getPluginUrl() . substr( $updater_dir, strlen( $plugin_dir ) )
+			: trailingslashit( plugin_dir_url( __FILE__ ) );
 	}
 
 	/** Get plugin basename. */
@@ -216,27 +177,42 @@ class Config {
 
 	/** Get menu parent. */
 	public function getMenuParent(): string {
-		return $this->menu_parent;
+		return $this->config['menu_parent'] ?? 'tools.php';
 	}
 
 	/** Get menu title. */
 	public function getMenuTitle(): string {
-		return $this->menu_title;
+		return $this->config['menu_title'];
 	}
 
 	/** Get page title. */
 	public function getPageTitle(): string {
-		return $this->page_title;
+		return $this->config['page_title'];
 	}
 
 	/** Get capability required. */
 	public function getCapability(): string {
-		return $this->capability;
+		return $this->config['capability'] ?? 'manage_options';
 	}
 
-	/** Get base WP-CLI command path. */
+	/**
+	 * Get base WP-CLI command path, which may have several words.
+	 *
+	 * Falls back to the plugin directory name, which keeps environments like
+	 * "my-plugin" and "my-plugin-development" apart, and then to the slug.
+	 */
 	public function getCliCommand(): string {
-		return $this->cli_command;
+		$sanitize  = static fn( string $segment ): string => trim( (string) preg_replace( '/[^a-z0-9_-]+/', '-', strtolower( $segment ) ), '-_' );
+		$segments  = array_map( $sanitize, (array) preg_split( '/\s+/', (string) ( $this->config['cli_command'] ?? '' ) ) );
+		$directory = dirname( $this->plugin_basename );
+
+		$candidates = [
+			implode( ' ', array_filter( $segments, static fn( string $segment ): bool => '' !== $segment ) ),
+			$sanitize( '.' === $directory ? $this->plugin_slug : $directory ),
+			$this->plugin_slug,
+		];
+
+		return (string) current( array_filter( $candidates, static fn( string $candidate ): bool => '' !== $candidate ) );
 	}
 
 	/** Get settings page slug. */
@@ -281,7 +257,7 @@ class Config {
 
 	/** Get text domain. */
 	public function getTextDomain(): string {
-		return $this->text_domain;
+		return $this->getPluginHeader( 'TextDomain' ) ?? $this->plugin_slug;
 	}
 
 	/** Get script handle. The suffix avoids clashes with the plugin's own admin scripts. */
@@ -457,23 +433,5 @@ class Config {
 		$real_path = realpath( $path );
 
 		return false === $real_path ? $path : $real_path;
-	}
-
-	/**
-	 * Resolve this package's URL from its location inside the plugin.
-	 *
-	 * Works whether the package lives in vendor/ or vendor_prefixed/.
-	 *
-	 * @param string $plugin_file Main plugin file path.
-	 */
-	private function resolveUpdaterUrl( string $plugin_file ): string {
-		$plugin_dir  = trailingslashit( wp_normalize_path( self::resolvePath( dirname( $plugin_file ) ) ) );
-		$updater_dir = trailingslashit( wp_normalize_path( self::resolvePath( __DIR__ ) ) );
-
-		if ( str_starts_with( $updater_dir, $plugin_dir ) ) {
-			return plugin_dir_url( $plugin_file ) . substr( $updater_dir, strlen( $plugin_dir ) );
-		}
-
-		return trailingslashit( plugin_dir_url( __FILE__ ) );
 	}
 }

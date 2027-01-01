@@ -9,62 +9,14 @@ declare(strict_types=1);
 
 namespace WPGitHubReleaseUpdater\Tests;
 
-use PHPUnit\Framework\TestCase;
-use WPGitHubReleaseUpdater\Admin;
-use WPGitHubReleaseUpdater\Config;
-use WPGitHubReleaseUpdater\GitHubAPI;
-use WPGitHubReleaseUpdater\Updater;
-
 /**
  * Tests for admin AJAX response redaction.
  */
-class AdminAjaxRedactionTest extends TestCase {
+class AdminAjaxRedactionTest extends UpdaterTestCase {
 
-	/**
-	 * Temporary plugin directory path.
-	 */
-	private string $plugin_dir;
-
-	/**
-	 * Temporary plugin file path.
-	 */
-	private string $plugin_file;
-
-	/**
-	 * Set up test fixtures.
-	 */
 	protected function setUp(): void {
 		parent::setUp();
-
-		$this->resetWordPressGlobals();
-		Config::clearAllInstances();
-
-		$this->plugin_dir  = sys_get_temp_dir() . '/wp-gh-updater-admin-ajax-test-' . uniqid( '', true );
-		$this->plugin_file = $this->plugin_dir . '/admin-ajax-test-plugin.php';
-
-		mkdir( $this->plugin_dir );
-		file_put_contents(
-			$this->plugin_file,
-			"<?php\n/*\nPlugin Name: Admin AJAX Test Plugin\nVersion: 1.0.0\n*/\n"
-		);
-	}
-
-	/**
-	 * Tear down fixtures.
-	 */
-	protected function tearDown(): void {
-		Config::clearAllInstances();
-		$this->resetWordPressGlobals();
-
-		if ( is_file( $this->plugin_file ) ) {
-			unlink( $this->plugin_file );
-		}
-
-		if ( is_dir( $this->plugin_dir ) ) {
-			rmdir( $this->plugin_dir );
-		}
-
-		parent::tearDown();
+		$this->makeConfig();
 	}
 
 	/**
@@ -108,36 +60,5 @@ class AdminAjaxRedactionTest extends TestCase {
 		$this->assertStringNotContainsString( 'AKIA_TEST', $log_output );
 		$this->assertStringContainsString( 'Authorization: token ***', $log_output );
 		$this->assertStringContainsString( 'X-Amz-Credential=***', $log_output );
-	}
-
-	/**
-	 * Build an Admin instance for the temporary plugin.
-	 */
-	private function makeAdmin(): Admin {
-		$config = Config::getInstance(
-			$this->plugin_file,
-			[
-				'menu_title'  => 'Admin AJAX Test Updater',
-				'page_title'  => 'Admin AJAX Test Settings',
-				'cli_command' => 'admin-ajax-test',
-			]
-		);
-
-		$github_api = new GitHubAPI( $config );
-		$updater    = new Updater( $config, $github_api );
-
-		return new Admin( $config, $github_api, $updater );
-	}
-
-	/**
-	 * Reset mutable WordPress stub state.
-	 */
-	private function resetWordPressGlobals(): void {
-		$GLOBALS['wp_gh_updater_test_options']       = [];
-		$GLOBALS['wp_gh_updater_test_transients']    = [];
-		$GLOBALS['wp_gh_updater_test_http_response'] = null;
-		$GLOBALS['wp_gh_updater_test_json_response'] = null;
-		$GLOBALS['wp_gh_updater_test_error_log']     = [];
-		$_POST                                      = [];
 	}
 }

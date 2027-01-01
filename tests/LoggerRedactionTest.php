@@ -9,14 +9,12 @@ declare(strict_types=1);
 
 namespace WPGitHubReleaseUpdater\Tests;
 
-use PHPUnit\Framework\TestCase;
-use WPGitHubReleaseUpdater\Config;
 use WPGitHubReleaseUpdater\Logger;
 
 /**
  * Tests for log/output secret redaction.
  */
-class LoggerRedactionTest extends TestCase {
+class LoggerRedactionTest extends UpdaterTestCase {
 
 	/**
 	 * GitHub classic PAT substrings are redacted.
@@ -123,29 +121,5 @@ class LoggerRedactionTest extends TestCase {
 		$line = $GLOBALS['wp_gh_updater_test_error_log'][0];
 		$this->assertStringContainsString( 'plain failure message', $line );
 		$this->assertStringContainsString( '[action=Check]', $line );
-	}
-
-	/**
-	 * Build a Config instance for log-emission tests.
-	 */
-	private function makeConfig(): Config {
-		Config::clearAllInstances();
-
-		$plugin_dir  = sys_get_temp_dir() . '/wp-gh-logger-test-' . uniqid( '', true );
-		$plugin_file = $plugin_dir . '/logger-test-plugin.php';
-		mkdir( $plugin_dir );
-		file_put_contents(
-			$plugin_file,
-			"<?php\n/*\nPlugin Name: Logger Test Plugin\nVersion: 1.0.0\n*/\n"
-		);
-
-		return Config::getInstance(
-			$plugin_file,
-			[
-				'menu_title'  => 'Logger Test',
-				'page_title'  => 'Logger Test',
-				'cli_command' => 'logger-test',
-			]
-		);
 	}
 }

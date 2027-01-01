@@ -25,13 +25,6 @@ class GitHubAPI {
 	private const string API_BASE_URL = 'https://api.github.com';
 
 	/**
-	 * Config instance
-	 *
-	 * @var Config
-	 */
-	private $config;
-
-	/**
 	 * Repository owner
 	 *
 	 * @var string|null
@@ -57,8 +50,7 @@ class GitHubAPI {
 	 *
 	 * @param Config $config Configuration instance
 	 */
-	public function __construct( $config ) {
-		$this->config       = $config;
+	public function __construct( private $config ) {
 		$this->access_token = $config->getAccessToken();
 		$this->parseRepositoryUrl( (string) $config->getOption( 'repository_url', '' ) );
 	}

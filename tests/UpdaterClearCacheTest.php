@@ -10,62 +10,19 @@ declare(strict_types=1);
 namespace WPGitHubReleaseUpdater\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
-use PHPUnit\Framework\TestCase;
-use WPGitHubReleaseUpdater\Config;
-use WPGitHubReleaseUpdater\GitHubAPI;
 use WPGitHubReleaseUpdater\Updater;
-use WP_Upgrader;
 
 /**
  * Tests that updater cache cleanup uses WordPress invalidation APIs.
  */
-class UpdaterClearCacheTest extends TestCase {
+class UpdaterClearCacheTest extends UpdaterTestCase {
 
-	private string $plugin_dir;
-	private string $plugin_file;
-	private Config $config;
 	private Updater $updater;
 
 	protected function setUp(): void {
 		parent::setUp();
-
-		$this->resetWordPressStubState();
-
-		$this->plugin_dir  = sys_get_temp_dir() . '/wp-gh-updater-clear-cache-' . uniqid( '', true );
-		$this->plugin_file = $this->plugin_dir . '/clear-cache-test-plugin.php';
-
-		mkdir( $this->plugin_dir );
-		file_put_contents(
-			$this->plugin_file,
-			"<?php\n/*\nPlugin Name: Clear Cache Test Plugin\nVersion: 1.0.0\n*/\n"
-		);
-
-		$this->config = Config::getInstance(
-			$this->plugin_file,
-			[
-				'menu_title'  => 'Clear Cache Test Updater',
-				'page_title'  => 'Clear Cache Test Settings',
-				'cli_command' => 'clear-cache-test',
-			]
-		);
-
-		$this->updater = new Updater( $this->config, new GitHubAPI( $this->config ) );
-	}
-
-	protected function tearDown(): void {
-		Config::clearAllInstances();
-		WP_Upgrader::reset();
-		$this->resetWordPressStubState();
-
-		if ( is_file( $this->plugin_file ) ) {
-			unlink( $this->plugin_file );
-		}
-
-		if ( is_dir( $this->plugin_dir ) ) {
-			rmdir( $this->plugin_dir );
-		}
-
-		parent::tearDown();
+		$this->makeConfig();
+		$this->updater = $this->makeUpdater();
 	}
 
 	/**
@@ -127,24 +84,5 @@ class UpdaterClearCacheTest extends TestCase {
 		$this->assertTrue( $this->config->getOption( 'update_available' ) );
 		$this->assertSame( [ 'tag_name' => 'v1.1.0' ], $this->config->getOption( 'release_snapshot' ) );
 		$this->assertSame( [], $GLOBALS['wp_gh_updater_test_deleted_site_transients'] );
-	}
-
-	private function stubInstalledVersion( string $version ): void {
-		$GLOBALS['wp_gh_updater_test_get_plugin_data'] = static fn(): array => [ 'Version' => $version ];
-	}
-
-	private function resetWordPressStubState(): void {
-		$GLOBALS['wp_gh_updater_test_options']                 = [];
-		$GLOBALS['wp_gh_updater_test_option_autoload']         = [];
-		$GLOBALS['wp_gh_updater_test_transients']              = [];
-		$GLOBALS['wp_gh_updater_test_deleted_transients']      = [];
-		$GLOBALS['wp_gh_updater_test_deleted_site_transients'] = [];
-		$GLOBALS['wp_gh_updater_test_set_site_transients']     = [];
-		$GLOBALS['wp_gh_updater_test_actions']                 = [];
-		$GLOBALS['wp_gh_updater_test_filters']                 = [];
-		unset( $GLOBALS['wp_gh_updater_test_get_plugin_data'] );
-
-		Config::clearAllInstances();
-		WP_Upgrader::reset();
 	}
 }

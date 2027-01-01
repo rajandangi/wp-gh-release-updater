@@ -10,56 +10,16 @@ declare(strict_types=1);
 namespace WPGitHubReleaseUpdater\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
-use PHPUnit\Framework\TestCase;
-use WPGitHubReleaseUpdater\Config;
 use WPGitHubReleaseUpdater\GitHubAPI;
 
 /**
  * Tests for object-cache-safe GitHub API transient invalidation.
  */
-class GitHubAPICacheRegistryTest extends TestCase {
-
-	private string $plugin_dir;
-	private string $plugin_file;
-	private Config $config;
+class GitHubAPICacheRegistryTest extends UpdaterTestCase {
 
 	protected function setUp(): void {
 		parent::setUp();
-
-		$this->resetWordPressStubState();
-
-		$this->plugin_dir  = sys_get_temp_dir() . '/wp-gh-updater-cache-registry-' . uniqid( '', true );
-		$this->plugin_file = $this->plugin_dir . '/cache-registry-test-plugin.php';
-
-		mkdir( $this->plugin_dir );
-		file_put_contents(
-			$this->plugin_file,
-			"<?php\n/*\nPlugin Name: Cache Registry Test Plugin\nVersion: 1.0.0\n*/\n"
-		);
-
-		$this->config = Config::getInstance(
-			$this->plugin_file,
-			[
-				'menu_title'  => 'Cache Registry Test Updater',
-				'page_title'  => 'Cache Registry Test Settings',
-				'cli_command' => 'cache-registry-test',
-			]
-		);
-	}
-
-	protected function tearDown(): void {
-		Config::clearAllInstances();
-		$this->resetWordPressStubState();
-
-		if ( is_file( $this->plugin_file ) ) {
-			unlink( $this->plugin_file );
-		}
-
-		if ( is_dir( $this->plugin_dir ) ) {
-			rmdir( $this->plugin_dir );
-		}
-
-		parent::tearDown();
+		$this->makeConfig();
 	}
 
 	/**
@@ -134,28 +94,6 @@ class GitHubAPICacheRegistryTest extends TestCase {
 		return new GitHubAPI( $this->config );
 	}
 
-	/**
-	 * @return array<string, mixed>
-	 */
-	private function releasePayload( string $tag_name ): array {
-		return [
-			'tag_name' => $tag_name,
-			'name'     => 'registry release',
-			'assets'   => [],
-		];
-	}
-
-	/**
-	 * @param array<string, mixed> $payload Response body payload.
-	 */
-	private function stubHttpResponse( array $payload ): void {
-		$GLOBALS['wp_gh_updater_test_http_response'] = [
-			'body'     => json_encode( $payload ),
-			'response' => [ 'code' => 200, 'message' => 'OK' ],
-			'headers'  => [],
-		];
-	}
-
 	private function registryOptionName(): string {
 		return $this->config->getOptionName( 'cache_registry' );
 	}
@@ -185,16 +123,5 @@ class GitHubAPICacheRegistryTest extends TestCase {
 		}
 
 		update_option( $this->registryOptionName(), $registry, false );
-	}
-
-	private function resetWordPressStubState(): void {
-		$GLOBALS['wp_gh_updater_test_options']             = [];
-		$GLOBALS['wp_gh_updater_test_option_autoload']     = [];
-		$GLOBALS['wp_gh_updater_test_transients']          = [];
-		$GLOBALS['wp_gh_updater_test_deleted_transients']  = [];
-		$GLOBALS['wp_gh_updater_test_http_response']       = null;
-		$GLOBALS['wp_gh_updater_test_get_plugin_data']     = null;
-
-		Config::clearAllInstances();
 	}
 }

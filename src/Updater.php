@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Updater {
 
 	/**
-	 * Current plugin version
+	 * Plugin version this request loaded. Read now, because an update replaces the file.
 	 *
 	 * @var string
 	 */
@@ -54,7 +54,7 @@ class Updater {
 	 * @return array Update check result
 	 */
 	public function checkForUpdates(): array {
-		return $this->checkForUpdatesWithApi( $this->github_api, true );
+		return $this->checkForUpdatesWithApi( $this->github_api );
 	}
 
 	/**
@@ -144,7 +144,7 @@ class Updater {
 		$this->github_api->clearCache();
 		delete_site_transient( 'update_plugins' );
 
-		return $this->checkForUpdatesWithApi( $this->github_api, true );
+		return $this->checkForUpdatesWithApi( $this->github_api );
 	}
 
 	/**

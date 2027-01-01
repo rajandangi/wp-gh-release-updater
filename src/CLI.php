@@ -48,7 +48,7 @@ class CLI {
 		$this->registered = true === $this->wpCli( 'add_command', $base_command, $this, ['shortdesc' => $description] );
 
 		if ( ! $this->registered ) {
-			$this->wpCli( 'warning', sprintf( 'Command "%s" could not be registered (possibly already registered).', $base_command ) );
+			$this->say( 'warning', sprintf( 'Command "%s" could not be registered (possibly already registered).', $base_command ) );
 		}
 
 		return $this->registered;
@@ -88,23 +88,23 @@ class CLI {
 		$access_token   = trim( $this->getOverride( $assoc_args, 'access-token' ) ?? $this->config->getAccessToken() );
 
 		if ( '' === $repository_url ) {
-			$this->wpCli( 'error', 'Repository URL is empty. Save settings first or pass --repository-url.' );
+			$this->say( 'error', 'Repository URL is empty. Save settings first or pass --repository-url.' );
 		}
 
 		$test_api = new GitHubAPI( $this->config );
 
 		if ( ! $test_api->setRepositoryFromUrl( $repository_url, $access_token ) ) {
-			$this->wpCli( 'error', 'Invalid repository URL format. Use owner/repo or https://github.com/owner/repo' );
+			$this->say( 'error', 'Invalid repository URL format. Use owner/repo or https://github.com/owner/repo' );
 		}
 
 		$test_result = $test_api->testRepositoryAccess();
 
 		if ( is_wp_error( $test_result ) ) {
-			$this->wpCli( 'error', Logger::redact( $test_result->get_error_message() ) );
+			$this->say( 'error', $test_result->get_error_message() );
 		}
 
-		$this->wpCli( 'success', 'Repository access successful!' );
-		$this->wpCli( 'log', 'Running full update pipeline validation...' );
+		$this->say( 'success', 'Repository access successful!' );
+		$this->say( 'log', 'Running full update pipeline validation...' );
 
 		// Do not save any update state: the overrides may point at another repository.
 		$readiness = $this->updater->validateUpdateReadiness( $repository_url, $access_token, false );
@@ -112,14 +112,14 @@ class CLI {
 		$this->logVersions( $readiness );
 
 		if ( ! $readiness['success'] ) {
-			$this->wpCli( 'error', Logger::redact( $readiness['message'] ) );
+			$this->say( 'error', $readiness['message'] );
 		}
 
 		if ( ! empty( $readiness['download_url'] ) ) {
-			$this->wpCli( 'log', 'Download URL: ' . Logger::redact( $readiness['download_url'] ) );
+			$this->say( 'log', 'Download URL: ' . $readiness['download_url'] );
 		}
 
-		$this->wpCli( 'success', Logger::redact( $readiness['message'] ) );
+		$this->say( 'success', $readiness['message'] );
 	}
 
 	/**
@@ -141,11 +141,11 @@ class CLI {
 		$result = $this->updater->checkForUpdatesFresh();
 
 		if ( ! $result['success'] ) {
-			$this->wpCli( 'error', Logger::redact( $result['message'] ) );
+			$this->say( 'error', $result['message'] );
 		}
 
 		$this->logVersions( $result );
-		$this->wpCli( 'success', $result['update_available'] ? Logger::redact( $result['message'] ) : 'No update available. You have the latest version installed.' );
+		$this->say( 'success', $result['update_available'] ? $result['message'] : 'No update available. You have the latest version installed.' );
 	}
 
 	/**
@@ -172,18 +172,18 @@ class CLI {
 		$readiness = $this->updater->validateUpdateReadiness();
 
 		if ( ! $readiness['success'] ) {
-			$this->wpCli( 'error', Logger::redact( $readiness['message'] ) );
+			$this->say( 'error', $readiness['message'] );
 		}
 
 		if ( ! $readiness['update_available'] ) {
-			$this->wpCli( 'success', $dry_run ? 'Dry run: no update available. Plugin is already up to date.' : 'No update available. You have the latest version installed.' );
+			$this->say( 'success', $dry_run ? 'Dry run: no update available. Plugin is already up to date.' : 'No update available. You have the latest version installed.' );
 			return;
 		}
 
 		if ( $dry_run ) {
 			$this->logVersions( $readiness );
-			$this->wpCli( 'log', 'Download URL: ' . Logger::redact( $readiness['download_url'] ) );
-			$this->wpCli( 'success', 'Dry run completed. Update pipeline validated successfully.' );
+			$this->say( 'log', 'Download URL: ' . $readiness['download_url'] );
+			$this->say( 'success', 'Dry run completed. Update pipeline validated successfully.' );
 			return;
 		}
 
@@ -202,7 +202,7 @@ class CLI {
 		);
 
 		if ( ! is_object( $command_result ) ) {
-			$this->wpCli( 'error', 'Plugin update command failed.' );
+			$this->say( 'error', 'Plugin update command failed.' );
 			return;
 		}
 
@@ -211,14 +211,14 @@ class CLI {
 
 		if ( 0 !== (int) $command_result->return_code ) {
 			$output = '' !== $stderr ? $stderr : $stdout;
-			$this->wpCli( 'error', '' !== $output ? Logger::redact( $output ) : 'Plugin update command failed.' );
+			$this->say( 'error', '' !== $output ? $output : 'Plugin update command failed.' );
 		}
 
 		if ( '' !== $stdout ) {
-			$this->wpCli( 'log', Logger::redact( $stdout ) );
+			$this->say( 'log', $stdout );
 		}
 
-		$this->wpCli( 'success', 'Plugin update completed.' );
+		$this->say( 'success', 'Plugin update completed.' );
 	}
 
 	/**
@@ -248,23 +248,24 @@ class CLI {
 		$encrypted_token = trim( (string) $this->config->getOption( 'access_token', '' ) );
 
 		if ( '' === $encrypted_token ) {
-			$this->wpCli( 'error', 'No access token is currently stored.' );
+			$this->say( 'error', 'No access token is currently stored.' );
 		}
 
 		$decrypted_token = $this->config->decrypt( $encrypted_token );
 
 		if ( '' === $decrypted_token ) {
-			$this->wpCli( 'error', 'Stored access token could not be decrypted. It may be corrupted or encrypted with different salts.' );
+			$this->say( 'error', 'Stored access token could not be decrypted. It may be corrupted or encrypted with different salts.' );
 		}
 
 		if ( array_key_exists( 'raw', $assoc_args ) ) {
+			// Not redacted: printing the token is what --raw is for.
 			$this->wpCli( 'line', $decrypted_token );
 			return;
 		}
 
-		$this->wpCli( 'warning', 'Use --raw to print the plaintext token.' );
-		$this->wpCli( 'log', sprintf( 'Token decrypted: %d chars', strlen( $decrypted_token ) ) );
-		$this->wpCli( 'success', 'Access token decrypted.' );
+		$this->say( 'warning', 'Use --raw to print the plaintext token.' );
+		$this->say( 'log', sprintf( 'Token decrypted: %d chars', strlen( $decrypted_token ) ) );
+		$this->say( 'success', 'Access token decrypted.' );
 	}
 
 	/**
@@ -274,7 +275,7 @@ class CLI {
 	 */
 	private function rejectDryRun( array $assoc_args ): void {
 		if ( array_key_exists( 'dry', $assoc_args ) ) {
-			$this->wpCli( 'error', '--dry is only supported for the update command.' );
+			$this->say( 'error', '--dry is only supported for the update command.' );
 		}
 	}
 
@@ -294,11 +295,21 @@ class CLI {
 	 * @param array $result Update check result.
 	 */
 	private function logVersions( array $result ): void {
-		$this->wpCli( 'log', 'Current version: ' . $result['current_version'] );
+		$this->say( 'log', 'Current version: ' . $result['current_version'] );
 
 		if ( ! empty( $result['latest_version'] ) ) {
-			$this->wpCli( 'log', 'Latest version: ' . $result['latest_version'] );
+			$this->say( 'log', 'Latest version: ' . $result['latest_version'] );
 		}
+	}
+
+	/**
+	 * Print a message. All output goes through here, so tokens and signed URLs are always redacted.
+	 *
+	 * @param string $method  WP-CLI output method: error, success, log, or warning.
+	 * @param string $message Message to print.
+	 */
+	private function say( string $method, string $message ): void {
+		$this->wpCli( $method, Logger::redact( $message ) );
 	}
 
 	/**
