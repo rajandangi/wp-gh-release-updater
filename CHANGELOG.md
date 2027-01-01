@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A failed update no longer blocks retries with "update in progress" for up to 5 minutes. The update lock is now released when the request ends, after WordPress' own rollback.
+- A failed "Update now" or `wp <slug> update` no longer makes the update offer disappear. Saved release data is cleared only when the installed version actually changed.
+- An update refused because another one is running no longer releases the running update's lock.
+
 ## [1.8.1] - 2026-05-17
 
 ### Changed

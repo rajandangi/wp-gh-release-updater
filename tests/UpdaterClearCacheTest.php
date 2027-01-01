@@ -73,6 +73,41 @@ class UpdaterClearCacheTest extends TestCase {
 	 */
 	#[Test]
 	public function clear_update_cache_calls_delete_site_transient_only(): void {
+		$this->stubInstalledVersion( '1.1.0' );
+		$this->saveReleaseAndCompleteUpdate();
+
+		$this->assertSame( '', $this->config->getOption( 'latest_version', 'sentinel' ) );
+		$this->assertFalse( $this->config->getOption( 'update_available', true ) );
+		$this->assertSame( [], $this->config->getOption( 'release_snapshot', [ 'sentinel' ] ) );
+		$this->assertSame( [ 'update_plugins' ], $GLOBALS['wp_gh_updater_test_deleted_site_transients'] );
+		$this->assertSame( [], $GLOBALS['wp_gh_updater_test_set_site_transients'] );
+	}
+
+	/**
+	 * A failed update must keep the saved release, so a retry is still offered.
+	 */
+	#[Test]
+	public function failed_update_keeps_the_update_offer(): void {
+		$this->stubInstalledVersion( '1.0.0' );
+		$this->saveReleaseAndCompleteUpdate();
+
+		$this->assertUpdateOfferKept();
+	}
+
+	/**
+	 * Core restores the old files on shutdown, after upgrader_process_complete,
+	 * so the plugin can be missing here. That is a failure, not a new version.
+	 */
+	#[Test]
+	public function missing_plugin_file_keeps_the_update_offer(): void {
+		$this->stubInstalledVersion( '' );
+		unlink( $this->plugin_file );
+		$this->saveReleaseAndCompleteUpdate();
+
+		$this->assertUpdateOfferKept();
+	}
+
+	private function saveReleaseAndCompleteUpdate(): void {
 		$this->config->updateOption( 'latest_version', '1.1.0' );
 		$this->config->updateOption( 'update_available', true );
 		$this->config->updateOption( 'release_snapshot', [ 'tag_name' => 'v1.1.0' ] );
@@ -85,12 +120,17 @@ class UpdaterClearCacheTest extends TestCase {
 				'plugin' => $this->config->getPluginBasename(),
 			]
 		);
+	}
 
-		$this->assertSame( '', $this->config->getOption( 'latest_version', 'sentinel' ) );
-		$this->assertFalse( $this->config->getOption( 'update_available', true ) );
-		$this->assertSame( [], $this->config->getOption( 'release_snapshot', [ 'sentinel' ] ) );
-		$this->assertSame( [ 'update_plugins' ], $GLOBALS['wp_gh_updater_test_deleted_site_transients'] );
-		$this->assertSame( [], $GLOBALS['wp_gh_updater_test_set_site_transients'] );
+	private function assertUpdateOfferKept(): void {
+		$this->assertSame( '1.1.0', $this->config->getOption( 'latest_version' ) );
+		$this->assertTrue( $this->config->getOption( 'update_available' ) );
+		$this->assertSame( [ 'tag_name' => 'v1.1.0' ], $this->config->getOption( 'release_snapshot' ) );
+		$this->assertSame( [], $GLOBALS['wp_gh_updater_test_deleted_site_transients'] );
+	}
+
+	private function stubInstalledVersion( string $version ): void {
+		$GLOBALS['wp_gh_updater_test_get_plugin_data'] = static fn(): array => [ 'Version' => $version ];
 	}
 
 	private function resetWordPressStubState(): void {
@@ -102,6 +142,7 @@ class UpdaterClearCacheTest extends TestCase {
 		$GLOBALS['wp_gh_updater_test_set_site_transients']     = [];
 		$GLOBALS['wp_gh_updater_test_actions']                 = [];
 		$GLOBALS['wp_gh_updater_test_filters']                 = [];
+		unset( $GLOBALS['wp_gh_updater_test_get_plugin_data'] );
 
 		Config::clearAllInstances();
 		WP_Upgrader::reset();

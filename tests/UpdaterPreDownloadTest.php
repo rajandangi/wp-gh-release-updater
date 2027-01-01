@@ -87,6 +87,7 @@ class UpdaterPreDownloadTest extends TestCase {
 		Config::clearAllInstances();
 		WP_Upgrader::reset();
 		$GLOBALS['wp_gh_updater_test_download_url'] = null;
+		unset( $GLOBALS['wp_gh_updater_test_get_plugin_data'] );
 
 		if ( is_file( $this->plugin_file ) ) {
 			unlink( $this->plugin_file );
@@ -133,7 +134,7 @@ class UpdaterPreDownloadTest extends TestCase {
 	 *
 	 * handlePreDownload returns the tmpfile but does NOT release the
 	 * lock — extraction still has to run. clearCacheAfterUpdate
-	 * releases the lock on success; WP core's TTL covers crash mid-extract.
+	 * releases the lock on success; the shutdown hook covers failures.
 	 */
 	#[Test]
 	public function holds_lock_through_extraction_after_successful_download(): void {
@@ -161,7 +162,7 @@ class UpdaterPreDownloadTest extends TestCase {
 
 	/**
 	 * P6: Public-repo passthrough keeps the lock held — WP downloads + extracts
-	 * the package itself, and clearCacheAfterUpdate / TTL handle release.
+	 * the package itself, and clearCacheAfterUpdate / shutdown handle release.
 	 *
 	 * Drives the test through the production browser_download_url shape that
 	 * getAssetPackageUrl() writes into the transient for public repos. Using
@@ -186,8 +187,10 @@ class UpdaterPreDownloadTest extends TestCase {
 	#[Test]
 	public function clear_cache_after_update_releases_lock(): void {
 		$lock_name = 'wp_gh_' . $this->config->getPluginSlug() . '_update';
-		\WP_Upgrader::create_lock( $lock_name, 300 );
+		$this->stubSuccessfulDownload();
+		$this->updater->handlePreDownload( false, $this->package_url, null );
 		$this->assertArrayHasKey( $lock_name, WP_Upgrader::$active_locks );
+		$this->stubInstalledVersion( '1.1.0' );
 
 		$this->updater->clearCacheAfterUpdate(
 			null,
@@ -220,8 +223,10 @@ class UpdaterPreDownloadTest extends TestCase {
 	#[Test]
 	public function clear_cache_after_update_releases_lock_for_single_plugin_key(): void {
 		$lock_name = 'wp_gh_' . $this->config->getPluginSlug() . '_update';
-		\WP_Upgrader::create_lock( $lock_name, 300 );
+		$this->stubSuccessfulDownload();
+		$this->updater->handlePreDownload( false, $this->package_url, null );
 		$this->assertArrayHasKey( $lock_name, WP_Upgrader::$active_locks );
+		$this->stubInstalledVersion( '1.1.0' );
 
 		$this->updater->clearCacheAfterUpdate(
 			null,
@@ -283,6 +288,126 @@ class UpdaterPreDownloadTest extends TestCase {
 		$this->assertInstanceOf( WP_Error::class, $result );
 		$this->assertSame( 'github_no_access_token', $result->get_error_code() );
 		$this->assertSame( [], WP_Upgrader::$active_locks, 'lock released after auth error' );
+	}
+
+	/**
+	 * WP_Upgrader::run() returns before upgrader_process_complete when the
+	 * archive cannot be unpacked, so only shutdown can free the lock.
+	 */
+	#[Test]
+	public function shutdown_releases_lock_when_update_never_completes(): void {
+		$this->stubSuccessfulDownload();
+		$this->updater->handlePreDownload( false, $this->package_url, null );
+		$this->assertNotSame( [], WP_Upgrader::$active_locks );
+
+		$this->runShutdown();
+
+		$this->assertSame( [], WP_Upgrader::$active_locks );
+	}
+
+	/**
+	 * Same guarantee for public repos, where WordPress does the download.
+	 */
+	#[Test]
+	public function shutdown_releases_lock_for_public_repo_package(): void {
+		$this->updater->handlePreDownload( false, 'https://github.com/owner/repo/releases/download/v1.1.0/plugin.zip', null );
+		$this->assertNotSame( [], WP_Upgrader::$active_locks );
+
+		$this->runShutdown();
+
+		$this->assertSame( [], WP_Upgrader::$active_locks );
+	}
+
+	/**
+	 * Core restores the old plugin on shutdown (priority 10) and deletes the
+	 * backup at 100. The lock must outlast both.
+	 */
+	#[Test]
+	public function failed_update_holds_lock_until_after_core_rollback(): void {
+		$this->stubSuccessfulDownload();
+		$this->updater->handlePreDownload( false, $this->package_url, null );
+		$this->stubInstalledVersion( '1.0.0' );
+
+		$this->completeUpdate();
+
+		$this->assertNotSame( [], WP_Upgrader::$active_locks, 'lock held until rollback has run' );
+		$this->assertGreaterThan( 100, $this->shutdownActions()[0]['priority'] );
+
+		$this->runShutdown();
+
+		$this->assertSame( [], WP_Upgrader::$active_locks );
+	}
+
+	/**
+	 * bulk_upgrade() fires upgrader_process_complete even for a refused
+	 * update. That must not free the lock of the update still running.
+	 */
+	#[Test]
+	public function refused_update_does_not_release_another_requests_lock(): void {
+		$lock_name = 'wp_gh_' . $this->config->getPluginSlug() . '_update';
+		WP_Upgrader::create_lock( $lock_name, 300 );
+
+		$result = $this->updater->handlePreDownload( false, $this->package_url, null );
+		$this->assertInstanceOf( WP_Error::class, $result );
+
+		// The other request finishes replacing the files just before our hook fires.
+		$this->stubInstalledVersion( '1.1.0' );
+		$this->completeUpdate();
+		$this->runShutdown();
+
+		$this->assertArrayHasKey( $lock_name, WP_Upgrader::$active_locks );
+	}
+
+	/**
+	 * After a successful update frees the lock, another request may take it
+	 * before this one shuts down.
+	 */
+	#[Test]
+	public function shutdown_does_not_release_lock_taken_after_success(): void {
+		$this->stubSuccessfulDownload();
+		$this->updater->handlePreDownload( false, $this->package_url, null );
+		$this->stubInstalledVersion( '1.1.0' );
+		$this->completeUpdate();
+		$this->assertSame( [], WP_Upgrader::$active_locks );
+
+		$lock_name = 'wp_gh_' . $this->config->getPluginSlug() . '_update';
+		WP_Upgrader::create_lock( $lock_name, 300 );
+		$this->runShutdown();
+
+		$this->assertArrayHasKey( $lock_name, WP_Upgrader::$active_locks );
+	}
+
+	private function completeUpdate(): void {
+		$this->updater->clearCacheAfterUpdate(
+			null,
+			[
+				'action'  => 'update',
+				'type'    => 'plugin',
+				'plugins' => [ $this->config->getPluginBasename() ],
+			]
+		);
+	}
+
+	private function stubInstalledVersion( string $version ): void {
+		$GLOBALS['wp_gh_updater_test_get_plugin_data'] = static fn(): array => [ 'Version' => $version ];
+	}
+
+	/**
+	 * @return array<int, array{hook: string, callback: callable, priority: int}>
+	 */
+	private function shutdownActions(): array {
+		return array_values(
+			array_filter(
+				$GLOBALS['wp_gh_updater_test_actions'],
+				static fn( array $action ): bool => 'shutdown' === $action['hook']
+			)
+		);
+	}
+
+	private function runShutdown(): void {
+		foreach ( $this->shutdownActions() as $action ) {
+			( $action['callback'] )();
+		}
 	}
 
 	/**

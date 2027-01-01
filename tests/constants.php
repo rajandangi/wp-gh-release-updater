@@ -9,6 +9,10 @@ if (!defined('ABSPATH')) {
   define('ABSPATH', '/var/www/html/');
 }
 
+if (!defined('WP_PLUGIN_DIR')) {
+  define('WP_PLUGIN_DIR', sys_get_temp_dir());
+}
+
 if (!defined('WPINC')) {
   define('WPINC', 'wp-includes');
 }

@@ -39,6 +39,13 @@ class Updater {
 	private $current_version;
 
 	/**
+	 * Whether this request holds the update lock.
+	 *
+	 * @var bool
+	 */
+	private bool $holds_update_lock = false;
+
+	/**
 	 * Constructor
 	 *
 	 * @param Config    $config Configuration instance
@@ -600,12 +607,12 @@ class Updater {
 		// Acquire a cross-request lock so two simultaneous "Update now"
 		// clicks (or admin + cron) cannot race on file replacement. The
 		// lock is held through extraction: released in clearCacheAfterUpdate
-		// on success, or via WP core's 5-minute TTL if the request dies
-		// mid-update. Local failures inside this handler release explicitly.
-		$slug      = $this->config->getPluginSlug();
-		$lock_name = 'wp_gh_' . $slug . '_update';
+		// on success, or on shutdown if the update fails later. WP core's
+		// 5-minute TTL covers a request that dies without shutting down.
+		// Local failures inside this handler release explicitly.
+		$slug = $this->config->getPluginSlug();
 
-		if ( ! \WP_Upgrader::create_lock( $lock_name, 5 * MINUTE_IN_SECONDS ) ) {
+		if ( ! \WP_Upgrader::create_lock( $this->getUpdateLockName(), 5 * MINUTE_IN_SECONDS ) ) {
 			Logger::log( $this->config, 'WARN', 'Updater', sprintf( 'Update skipped: another update is in progress for %s.', $slug ), array( 'action' => 'Lock' ) );
 			return new \WP_Error(
 				'update_in_progress',
@@ -613,11 +620,24 @@ class Updater {
 			);
 		}
 
+		$this->holds_update_lock = true;
+
+		// WP_Upgrader::run() skips upgrader_process_complete when unpacking
+		// fails, so shutdown is the only hook every failure reaches. Run last:
+		// core restores the previous version on shutdown too.
+		add_action(
+			'shutdown',
+			function (): void {
+				$this->releaseUpdateLock();
+			},
+			PHP_INT_MAX
+		);
+
 		if ( $is_public_path ) {
 			// Public repo — browser_download_url is directly downloadable.
 			// WP's standard download_url() handles the rest. Lock stays
 			// held for that download + extraction; released by
-			// clearCacheAfterUpdate (success) or TTL (failure).
+			// clearCacheAfterUpdate (success) or shutdown (failure).
 			return $reply;
 		}
 
@@ -626,7 +646,7 @@ class Updater {
 		if ( '' === $token ) {
 			// Private path requested but no token configured — cannot
 			// authenticate. Release lock so the slot frees immediately.
-			\WP_Upgrader::release_lock( $lock_name );
+			$this->releaseUpdateLock();
 			Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: private asset URL without access token.', array( 'action' => 'Download' ) );
 			return new \WP_Error(
 				'github_no_access_token',
@@ -669,7 +689,7 @@ class Updater {
 		remove_filter( 'http_request_args', $guard_cb, PHP_INT_MAX );
 
 		if ( is_wp_error( $resolve_response ) ) {
-			\WP_Upgrader::release_lock( $lock_name );
+			$this->releaseUpdateLock();
 			Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: Failed to resolve asset redirect.', array( 'action' => 'Download', 'error' => $resolve_response->get_error_message() ) );
 			return $resolve_response;
 		}
@@ -684,7 +704,7 @@ class Updater {
 			$tmpfile = download_url( $location, 300 );
 
 			if ( is_wp_error( $tmpfile ) ) {
-				\WP_Upgrader::release_lock( $lock_name );
+				$this->releaseUpdateLock();
 				Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: Download from pre-signed URL failed.', array( 'action' => 'Download', 'error' => $tmpfile->get_error_message() ) );
 				return $tmpfile;
 			}
@@ -700,7 +720,7 @@ class Updater {
 			$body = wp_remote_retrieve_body( $resolve_response );
 
 			if ( '' === $body ) {
-				\WP_Upgrader::release_lock( $lock_name );
+				$this->releaseUpdateLock();
 				Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: GitHub returned 200 but empty body.', array( 'action' => 'Download' ) );
 				return new \WP_Error(
 					'github_download_empty',
@@ -711,7 +731,7 @@ class Updater {
 			$tmpfilename = wp_tempnam( 'github_asset_' );
 
 			if ( ! is_string( $tmpfilename ) || '' === $tmpfilename ) {
-				\WP_Upgrader::release_lock( $lock_name );
+				$this->releaseUpdateLock();
 				Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: wp_tempnam() failed to create temp file for direct-200 body.', array( 'action' => 'Download' ) );
 				return new \WP_Error(
 					'github_tempfile_failed',
@@ -723,7 +743,7 @@ class Updater {
 			$bytes_written = file_put_contents( $tmpfilename, $body );
 
 			if ( false === $bytes_written ) {
-				\WP_Upgrader::release_lock( $lock_name );
+				$this->releaseUpdateLock();
 				wp_delete_file( $tmpfilename );
 				Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: file_put_contents() failed writing direct-200 body.', array( 'action' => 'Download', 'path' => $tmpfilename ) );
 				return new \WP_Error(
@@ -738,7 +758,7 @@ class Updater {
 		}
 
 		// Any other status — error out.
-		\WP_Upgrader::release_lock( $lock_name );
+		$this->releaseUpdateLock();
 		Logger::log( $this->config, 'ERROR', 'Updater', sprintf( 'handlePreDownload: GitHub returned HTTP %d.', $status ), array( 'action' => 'Download' ) );
 		return new \WP_Error(
 			'github_download_failed',
@@ -925,8 +945,8 @@ class Updater {
 	}
 
 	/**
-	 * Clear cache after WordPress completes plugin update
-	 * Only clears cache, relies on WordPress for reactivation
+	 * Clear cache and release the lock after WordPress updates this plugin.
+	 * Does nothing if the update failed. Relies on WordPress for reactivation
 	 *
 	 * @param \WP_Upgrader $upgrader WordPress upgrader instance
 	 * @param array        $options Update options
@@ -953,10 +973,14 @@ class Updater {
 		}
 
 		if ( in_array( $plugin_basename, $plugins_updated, true ) ) {
-			// Release the WP_Upgrader lock acquired in handlePreDownload.
-			// Failure paths inside handlePreDownload release explicitly;
-			// this branch covers the success path through extraction.
-			\WP_Upgrader::release_lock( 'wp_gh_' . $this->config->getPluginSlug() . '_update' );
+			// Bulk updates, including the AJAX "Update now" button, fire this
+			// hook after failures too. Keep the saved release so the update is
+			// still offered; shutdown releases the lock after core's rollback.
+			if ( ! $this->hasInstalledVersionChanged() ) {
+				return;
+			}
+
+			$this->releaseUpdateLock();
 
 			// Clear the update cache after successful update
 			$this->clearUpdateCache();
@@ -965,6 +989,47 @@ class Updater {
 			$this->github_api->clearCache();
 
 			// WordPress handles reactivation automatically.
+		}
+	}
+
+	/**
+	 * Check whether the plugin on disk is a different version from the one this request loaded.
+	 *
+	 * A failed update can leave the plugin missing until core restores it on
+	 * shutdown, so an unreadable file counts as unchanged.
+	 *
+	 * @return bool
+	 */
+	private function hasInstalledVersionChanged(): bool {
+		$plugin_file = WP_PLUGIN_DIR . '/' . $this->config->getPluginBasename();
+
+		if ( ! is_readable( $plugin_file ) ) {
+			return false;
+		}
+
+		$installed_version = get_plugin_data( $plugin_file, false, false )['Version'];
+
+		return '' !== $installed_version && $installed_version !== $this->current_version;
+	}
+
+	/**
+	 * Get the name of this plugin's update lock.
+	 *
+	 * @return string
+	 */
+	private function getUpdateLockName(): string {
+		return 'wp_gh_' . $this->config->getPluginSlug() . '_update';
+	}
+
+	/**
+	 * Release the update lock if this request holds it.
+	 *
+	 * @return void
+	 */
+	private function releaseUpdateLock(): void {
+		if ( $this->holds_update_lock ) {
+			$this->holds_update_lock = false;
+			\WP_Upgrader::release_lock( $this->getUpdateLockName() );
 		}
 	}
 }
