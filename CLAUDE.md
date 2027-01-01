@@ -257,4 +257,4 @@ Suite size baseline (as of v1.7.0): **61 tests, 240 assertions**. Tests use PHPU
 - Use tabs for PHP indent (WPCS); JS/CSS uses tabs at width 4 (`biome.json`).
 - Short array syntax is allowed; PSR-4 file naming (no `class-` prefix); camelCase methods are allowed except where WP-CLI requires snake_case subcommand names.
 - PHPStan ignores listed in `phpstan.neon` exist to paper over WordPress stubs (`WP_Error`, `wp_send_json_*` unreachable-after-exit) — don't widen them blindly; fix the type instead.
-- Rector is configured with `UP_TO_PHP_83` + `STRICT_BOOLEANS` + `PRIVATIZATION` sets. Expect it to push toward typed properties, early returns, and privatized members.
+- Rector 2 is configured with the PHP 8.3 sets plus `deadCode`, `codeQuality`, `codingStyle`, `typeDeclarations`, and `privatization`. Expect it to push toward typed properties, early returns, and privatized members. Two rules are skipped on purpose in `rector.php`: first-class callables for hooks (closures cannot be unhooked) and inferred `array` params (hook callbacks must tolerate bad values from other plugins).

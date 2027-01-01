@@ -7,6 +7,10 @@
 
 namespace WPGitHubReleaseUpdater;
 
+use Exception;
+use WP_Upgrader;
+use WP_Error;
+
 // Prevent direct access
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -40,8 +44,6 @@ class Updater {
 
 	/**
 	 * Whether this request holds the update lock.
-	 *
-	 * @var bool
 	 */
 	private bool $holds_update_lock = false;
 
@@ -57,16 +59,16 @@ class Updater {
 		$this->current_version = $config->getPluginVersion();
 
 		// Hook into WordPress update transient to inject update information
-		add_filter( 'site_transient_update_plugins', array( $this, 'injectUpdateInfo' ), 10, 1 );
+		add_filter( 'site_transient_update_plugins', [ $this, 'injectUpdateInfo' ], 10, 1 );
 
 		// Resolve authenticated download URL just-in-time before WordPress downloads the package.
-		add_filter( 'upgrader_pre_download', array( $this, 'handlePreDownload' ), 10, 3 );
+		add_filter( 'upgrader_pre_download', [ $this, 'handlePreDownload' ], 10, 3 );
 
 		// Fix extracted directory name when ZIP internal folder doesn't match the plugin directory.
-		add_filter( 'upgrader_source_selection', array( $this, 'fixSourceDirectory' ), 10, 4 );
+		add_filter( 'upgrader_source_selection', [ $this, 'fixSourceDirectory' ], 10, 4 );
 
 		// Clear update cache after successful plugin upgrade (priority 5 for better compatibility)
-		add_action( 'upgrader_process_complete', array( $this, 'clearCacheAfterUpdate' ), 5, 2 );
+		add_action( 'upgrader_process_complete', [ $this, 'clearCacheAfterUpdate' ], 5, 2 );
 	}
 
 	/**
@@ -74,7 +76,7 @@ class Updater {
 	 *
 	 * @return array Update check result
 	 */
-	public function checkForUpdates() {
+	public function checkForUpdates(): array {
 		return $this->checkForUpdatesWithApi( $this->github_api, true );
 	}
 
@@ -86,14 +88,14 @@ class Updater {
 	 * @return array Update check result.
 	 */
 	private function checkForUpdatesWithApi( GitHubAPI $github_api, bool $persist_options = true ): array {
-		$result = array(
+		$result = [
 			'success'          => false,
 			'current_version'  => $this->current_version,
 			'latest_version'   => '',
 			'update_available' => false,
 			'message'          => '',
 			'release_data'     => null,
-		);
+		];
 
 		try {
 			// Get latest release from GitHub
@@ -101,7 +103,7 @@ class Updater {
 
 			if ( is_wp_error( $release_data ) ) {
 				$result['message'] = $release_data->get_error_message();
-				Logger::log( $this->config, 'ERROR', 'Updater', $result['message'], array( 'action' => 'Check' ) );
+				Logger::log( $this->config, 'ERROR', 'Updater', $result['message'], [ 'action' => 'Check' ] );
 				return $result;
 			}
 
@@ -121,7 +123,7 @@ class Updater {
 
 			if ( empty( $latest_version ) ) {
 				$result['message'] = 'Could not extract version from release tag: ' . $release_data['tag_name'];
-				Logger::log( $this->config, 'ERROR', 'Updater', $result['message'], array( 'action' => 'Check' ) );
+				Logger::log( $this->config, 'ERROR', 'Updater', $result['message'], [ 'action' => 'Check' ] );
 				return $result;
 			}
 
@@ -149,19 +151,19 @@ class Updater {
 				// `is_public` captures the auth mode at fetch time so the
 				// download path does not flip if the user later clears the
 				// token between check and update.
-				$release_snapshot = array(
+				$release_snapshot = [
 					'version'      => $latest_version,
 					'tag_name'     => $release_data['tag_name'],
 					'published_at' => $release_data['published_at'] ?? '',
-					'assets'       => $release_data['assets'] ?? array(),
+					'assets'       => $release_data['assets'] ?? [],
 					'html_url'     => $release_data['html_url'] ?? '',
 					'is_public'    => ! $github_api->hasAccessToken(),
-				);
+				];
 				$this->config->updateOption( 'release_snapshot', $release_snapshot );
 			}
-} catch ( \Exception $e ) {
+} catch ( Exception $e ) {
 			$result['message'] = 'Error checking for updates: ' . $e->getMessage();
-			Logger::log( $this->config, 'ERROR', 'Updater', $result['message'], array( 'action' => 'Check' ) );
+			Logger::log( $this->config, 'ERROR', 'Updater', $result['message'], [ 'action' => 'Check' ] );
 		}
 
 		return $result;
@@ -175,7 +177,7 @@ class Updater {
 	 *
 	 * @return array Update check result
 	 */
-	public function checkForUpdatesFresh() {
+	public function checkForUpdatesFresh(): array {
 		$this->github_api->clearCache();
 		delete_site_transient( 'update_plugins' );
 
@@ -204,17 +206,17 @@ class Updater {
 	 * }
 	 */
 	public function validateUpdateReadiness( ?string $repository_url = null, ?string $access_token = null, bool $persist_options = true ): array {
-		$result = array(
+		$result = [
 			'success'          => false,
 			'current_version'  => $this->current_version,
 			'latest_version'   => '',
 			'update_available' => false,
 			'download_url'     => '',
 			'message'          => '',
-		);
+		];
 
-		$repo_url = null !== $repository_url ? trim( (string) $repository_url ) : trim( (string) $this->config->getOption( 'repository_url', '' ) );
-		$token    = null !== $access_token ? trim( (string) $access_token ) : trim( (string) $this->config->getAccessToken() );
+		$repo_url = null !== $repository_url ? trim( $repository_url ) : trim( (string) $this->config->getOption( 'repository_url', '' ) );
+		$token    = null !== $access_token ? trim( $access_token ) : trim( (string) $this->config->getAccessToken() );
 		$api      = $this->github_api;
 
 		// If overrides are provided, validate and use a separate GitHubAPI instance.
@@ -252,7 +254,7 @@ class Updater {
 		}
 
 		// Step 2 — Locate matching asset and resolve download URL.
-		$release_data = $check['release_data'] ?? array();
+		$release_data = $check['release_data'] ?? [];
 		$download_url = $this->findDownloadAsset( $release_data, $token );
 
 		if ( '' === $download_url ) {
@@ -288,21 +290,17 @@ class Updater {
 		}
 
 		// Ensure response array exists
-		if ( ! isset( $transient->response ) ) {
-			$transient->response = array();
-		}
+		$transient->response ??= [];
 
 		// Ensure no_update array exists
-		if ( ! isset( $transient->no_update ) ) {
-			$transient->no_update = array();
-		}
+		$transient->no_update ??= [];
 
 		$plugin_basename = $this->config->getPluginBasename();
 
 		// Get stored update information (from manual check)
 		$latest_version   = $this->config->getOption( 'latest_version', '' );
 		$update_available = $this->config->getOption( 'update_available', false );
-		$release_snapshot = $this->config->getOption( 'release_snapshot', array() );
+		$release_snapshot = $this->config->getOption( 'release_snapshot', [] );
 
 		// CRITICAL: Only inject if we have data AND it's valid
 		// This ensures we don't inject stale or incorrect data
@@ -321,7 +319,7 @@ class Updater {
 					$repo_url = $this->config->getOption( 'repository_url', 'https://github.com' );
 
 					// Inject into response array - this shows the update notification
-					$transient->response[ $plugin_basename ] = (object) array(
+					$transient->response[ $plugin_basename ] = (object) [
 						'slug'         => $this->config->getPluginSlug(),
 						'plugin'       => $plugin_basename,
 						'new_version'  => $latest_version,
@@ -330,9 +328,9 @@ class Updater {
 						'tested'       => get_bloginfo( 'version' ),
 						'requires'     => '6.9',
 						'requires_php' => '8.3',
-						'icons'        => array(),
-						'banners'      => array(),
-					);
+						'icons'        => [],
+						'banners'      => [],
+					];
 
 					// Remove from no_update if it exists there
 					if ( isset( $transient->no_update[ $plugin_basename ] ) ) {
@@ -342,7 +340,7 @@ class Updater {
 			} else {
 				// No update available OR current version >= latest version
 				// Add to no_update array to prevent "compatibility unknown" warning
-				$transient->no_update[ $plugin_basename ] = (object) array(
+				$transient->no_update[ $plugin_basename ] = (object) [
 					'slug'         => $this->config->getPluginSlug(),
 					'plugin'       => $plugin_basename,
 					'new_version'  => $this->current_version,
@@ -351,7 +349,7 @@ class Updater {
 					'tested'       => get_bloginfo( 'version' ),
 					'requires'     => '6.9',
 					'requires_php' => '8.3',
-				);
+				];
 
 				// Remove from response if it exists there (in case of version rollback)
 				if ( isset( $transient->response[ $plugin_basename ] ) ) {
@@ -379,11 +377,11 @@ class Updater {
 		}
 
 		$prefix   = rtrim( $this->config->getAssetPrefix(), '-' );
-		$patterns = array(
+		$patterns = [
 			strtolower( $prefix . '.zip' ),
 			strtolower( str_replace( '_', '-', $prefix ) . '.zip' ),
 			strtolower( str_replace( '-', '_', $prefix ) . '.zip' ),
-		);
+		];
 
 		foreach ( $release_data['assets'] as $asset ) {
 			if ( ! $this->isZipFile( $asset ) ) {
@@ -416,7 +414,7 @@ class Updater {
 	 */
 	private function findDownloadAsset( array $release_data, string $token = '' ): string {
 		if ( empty( $release_data['assets'] ) ) {
-			Logger::log( $this->config, 'ERROR', 'Updater', 'No assets found in release. Please upload a proper build ZIP file.', array( 'action' => 'Download' ) );
+			Logger::log( $this->config, 'ERROR', 'Updater', 'No assets found in release. Please upload a proper build ZIP file.', [ 'action' => 'Download' ] );
 			return '';
 		}
 
@@ -433,7 +431,7 @@ class Updater {
 					$prefix,
 					implode( ', ', array_column( $release_data['assets'], 'name' ) )
 				),
-				array( 'action' => 'Download' )
+				[ 'action' => 'Download' ]
 			);
 			return '';
 		}
@@ -456,37 +454,37 @@ class Updater {
 				// so we capture the Location header ourselves.
 				$response = wp_remote_get(
 					$api_url,
-					array(
+					[
 						'timeout'     => 30,
 						'redirection' => 0,
-						'headers'     => array(
+						'headers'     => [
 							'Authorization' => 'token ' . $token,
 							'Accept'        => 'application/octet-stream',
-						),
-					)
+						],
+					]
 				);
 
 				if ( is_wp_error( $response ) ) {
-					Logger::log( $this->config, 'ERROR', 'Updater', 'Failed to resolve asset redirect.', array( 'action' => 'Download', 'error' => $response->get_error_message() ) );
+					Logger::log( $this->config, 'ERROR', 'Updater', 'Failed to resolve asset redirect.', [ 'action' => 'Download', 'error' => $response->get_error_message() ] );
 					return '';
 				}
 
 				$status   = wp_remote_retrieve_response_code( $response );
 				$location = wp_remote_retrieve_header( $response, 'location' );
 
-				if ( in_array( $status, array( 301, 302 ), true ) && '' !== $location ) {
+				if ( in_array( $status, [ 301, 302 ], true ) && '' !== $location ) {
 					$download_url = $location;
 				} elseif ( 200 === $status && ! empty( $asset['browser_download_url'] ) ) {
 					$download_url = $asset['browser_download_url'];
 				} else {
-					Logger::log( $this->config, 'WARN', 'Updater', sprintf( 'Unexpected status %d while resolving asset URL.', $status ), array( 'action' => 'Download', 'url' => $api_url ) );
+					Logger::log( $this->config, 'WARN', 'Updater', sprintf( 'Unexpected status %d while resolving asset URL.', $status ), [ 'action' => 'Download', 'url' => $api_url ] );
 					return '';
 				}
 			}
 		}
 
 		if ( '' === $download_url ) {
-			Logger::log( $this->config, 'ERROR', 'Updater', 'Could not resolve download URL for asset.', array( 'action' => 'Download', 'asset' => $asset['name'] ) );
+			Logger::log( $this->config, 'ERROR', 'Updater', 'Could not resolve download URL for asset.', [ 'action' => 'Download', 'asset' => $asset['name'] ] );
 			return '';
 		}
 
@@ -583,11 +581,11 @@ class Updater {
 		// EITHER the API asset URL (private repo path) OR the browser_download_url
 		// (public repo path) — both shapes are valid package URLs depending on
 		// what getAssetPackageUrl() wrote into the transient.
-		$release_snapshot = $this->config->getOption( 'release_snapshot', array() );
+		$release_snapshot = $this->config->getOption( 'release_snapshot', [] );
 		$matched_asset    = null;
 		$is_public_path   = false;
 
-		foreach ( $release_snapshot['assets'] ?? array() as $asset ) {
+		foreach ( $release_snapshot['assets'] ?? [] as $asset ) {
 			if ( isset( $asset['url'] ) && $asset['url'] === $package ) {
 				$matched_asset = $asset;
 				break;
@@ -612,9 +610,9 @@ class Updater {
 		// Local failures inside this handler release explicitly.
 		$slug = $this->config->getPluginSlug();
 
-		if ( ! \WP_Upgrader::create_lock( $this->getUpdateLockName(), 5 * MINUTE_IN_SECONDS ) ) {
-			Logger::log( $this->config, 'WARN', 'Updater', sprintf( 'Update skipped: another update is in progress for %s.', $slug ), array( 'action' => 'Lock' ) );
-			return new \WP_Error(
+		if ( ! WP_Upgrader::create_lock( $this->getUpdateLockName(), 5 * MINUTE_IN_SECONDS ) ) {
+			Logger::log( $this->config, 'WARN', 'Updater', sprintf( 'Update skipped: another update is in progress for %s.', $slug ), [ 'action' => 'Lock' ] );
+			return new WP_Error(
 				'update_in_progress',
 				__( 'A plugin update is already in progress. Please wait a few minutes and try again.', 'wp-github-release-updater' )
 			);
@@ -647,8 +645,8 @@ class Updater {
 			// Private path requested but no token configured — cannot
 			// authenticate. Release lock so the slot frees immediately.
 			$this->releaseUpdateLock();
-			Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: private asset URL without access token.', array( 'action' => 'Download' ) );
-			return new \WP_Error(
+			Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: private asset URL without access token.', [ 'action' => 'Download' ] );
+			return new WP_Error(
 				'github_no_access_token',
 				__( 'GitHub access token is required to download this private repository asset.', 'wp-github-release-updater' )
 			);
@@ -676,21 +674,21 @@ class Updater {
 
 		$resolve_response = wp_remote_get(
 			$package,
-			array(
+			[
 				'timeout'     => 30,
 				'redirection' => 0,
-				'headers'     => array(
+				'headers'     => [
 					'Authorization' => $auth_header,
 					'Accept'        => 'application/octet-stream',
-				),
-			)
+				],
+			]
 		);
 
 		remove_filter( 'http_request_args', $guard_cb, PHP_INT_MAX );
 
 		if ( is_wp_error( $resolve_response ) ) {
 			$this->releaseUpdateLock();
-			Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: Failed to resolve asset redirect.', array( 'action' => 'Download', 'error' => $resolve_response->get_error_message() ) );
+			Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: Failed to resolve asset redirect.', [ 'action' => 'Download', 'error' => $resolve_response->get_error_message() ] );
 			return $resolve_response;
 		}
 
@@ -698,14 +696,14 @@ class Updater {
 		$location = wp_remote_retrieve_header( $resolve_response, 'location' );
 
 		// 302/301 → Location header contains the pre-signed URL.
-		if ( in_array( $status, array( 301, 302 ), true ) && '' !== $location ) {
+		if ( in_array( $status, [ 301, 302 ], true ) && '' !== $location ) {
 			// ── Phase 2: Download from the pre-signed URL ───────────
 			// No auth headers needed — the token is embedded in the URL.
 			$tmpfile = download_url( $location, 300 );
 
 			if ( is_wp_error( $tmpfile ) ) {
 				$this->releaseUpdateLock();
-				Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: Download from pre-signed URL failed.', array( 'action' => 'Download', 'error' => $tmpfile->get_error_message() ) );
+				Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: Download from pre-signed URL failed.', [ 'action' => 'Download', 'error' => $tmpfile->get_error_message() ] );
 				return $tmpfile;
 			}
 
@@ -721,8 +719,8 @@ class Updater {
 
 			if ( '' === $body ) {
 				$this->releaseUpdateLock();
-				Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: GitHub returned 200 but empty body.', array( 'action' => 'Download' ) );
-				return new \WP_Error(
+				Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: GitHub returned 200 but empty body.', [ 'action' => 'Download' ] );
+				return new WP_Error(
 					'github_download_empty',
 					'GitHub returned 200 but the response body is empty.'
 				);
@@ -732,8 +730,8 @@ class Updater {
 
 			if ( ! is_string( $tmpfilename ) || '' === $tmpfilename ) {
 				$this->releaseUpdateLock();
-				Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: wp_tempnam() failed to create temp file for direct-200 body.', array( 'action' => 'Download' ) );
-				return new \WP_Error(
+				Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: wp_tempnam() failed to create temp file for direct-200 body.', [ 'action' => 'Download' ] );
+				return new WP_Error(
 					'github_tempfile_failed',
 					'Could not create a temporary file for the downloaded GitHub asset.'
 				);
@@ -745,8 +743,8 @@ class Updater {
 			if ( false === $bytes_written ) {
 				$this->releaseUpdateLock();
 				wp_delete_file( $tmpfilename );
-				Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: file_put_contents() failed writing direct-200 body.', array( 'action' => 'Download', 'path' => $tmpfilename ) );
-				return new \WP_Error(
+				Logger::log( $this->config, 'ERROR', 'Updater', 'handlePreDownload: file_put_contents() failed writing direct-200 body.', [ 'action' => 'Download', 'path' => $tmpfilename ] );
+				return new WP_Error(
 					'github_tempfile_write_failed',
 					'Could not write the downloaded GitHub asset to a temporary file.'
 				);
@@ -759,8 +757,8 @@ class Updater {
 
 		// Any other status — error out.
 		$this->releaseUpdateLock();
-		Logger::log( $this->config, 'ERROR', 'Updater', sprintf( 'handlePreDownload: GitHub returned HTTP %d.', $status ), array( 'action' => 'Download' ) );
-		return new \WP_Error(
+		Logger::log( $this->config, 'ERROR', 'Updater', sprintf( 'handlePreDownload: GitHub returned HTTP %d.', $status ), [ 'action' => 'Download' ] );
+		return new WP_Error(
 			'github_download_failed',
 			sprintf( 'GitHub asset download failed with HTTP %d.', $status )
 		);
@@ -852,9 +850,9 @@ class Updater {
 				'ERROR',
 				'Updater',
 				sprintf( 'fixSourceDirectory: Failed to rename "%s" to "%s".', $source_dir, $expected_dir ),
-				array( 'action' => 'Update' )
+				[ 'action' => 'Update' ]
 			);
-			return new \WP_Error(
+			return new WP_Error(
 				'rename_failed',
 				sprintf(
 					'Could not rename the update directory from "%s" to "%s".',
@@ -871,9 +869,8 @@ class Updater {
 	 * Check if asset is a ZIP file
 	 *
 	 * @param array $asset Asset data
-	 * @return bool
 	 */
-	private function isZipFile( $asset ) {
+	private function isZipFile( $asset ): bool {
 		return 'application/zip' === $asset['content_type'] ||
 				'zip' === pathinfo( $asset['name'], PATHINFO_EXTENSION );
 	}
@@ -890,7 +887,7 @@ class Updater {
 	 * @param string $tag Git tag name
 	 * @return string Version number (empty string if invalid)
 	 */
-	private function extractVersionFromTag( $tag ) {
+	private function extractVersionFromTag( $tag ): string {
 		// Remove common prefixes like 'v', 'version', 'release'
 		$version = preg_replace( '/^(v|version|release)[-_]?/i', '', $tag );
 
@@ -910,7 +907,7 @@ class Updater {
 	 * @param string $tag Git tag name
 	 * @return bool True if pre-release
 	 */
-	private function isPreRelease( $tag ) {
+	private function isPreRelease( $tag ): bool {
 		// Remove common prefixes
 		$version = preg_replace( '/^(v|version|release)[-_]?/i', '', $tag );
 
@@ -925,20 +922,18 @@ class Updater {
 	 * @param string $latest Latest version
 	 * @return bool True if update is available
 	 */
-	private function isUpdateAvailable( $current, $latest ) {
+	private function isUpdateAvailable( $current, $latest ): bool {
 		return version_compare( $latest, $current, '>' );
 	}
 
 	/**
 	 * Clear update cache and transients
-	 *
-	 * @return void
 	 */
-	private function clearUpdateCache() {
+	private function clearUpdateCache(): void {
 		// Clear stored update data
 		$this->config->updateOption( 'latest_version', '' );
 		$this->config->updateOption( 'update_available', false );
-		$this->config->updateOption( 'release_snapshot', array() );
+		$this->config->updateOption( 'release_snapshot', [] );
 
 		// Clear WordPress plugin update transient
 		delete_site_transient( 'update_plugins' );
@@ -950,9 +945,8 @@ class Updater {
 	 *
 	 * @param \WP_Upgrader $upgrader WordPress upgrader instance
 	 * @param array        $options Update options
-	 * @return void
 	 */
-	public function clearCacheAfterUpdate( $upgrader, $options ) {
+	public function clearCacheAfterUpdate( $upgrader, $options ): void {
 		// Only proceed if this is a plugin update
 		if ( 'update' !== $options['action'] || 'plugin' !== $options['type'] ) {
 			return;
@@ -966,7 +960,7 @@ class Updater {
 		 * Accept either shape so the lock release fires on both flows.
 		 */
 		$plugin_basename = $this->config->getPluginBasename();
-		$plugins_updated = $options['plugins'] ?? array();
+		$plugins_updated = $options['plugins'] ?? [];
 
 		if ( isset( $options['plugin'] ) && is_string( $options['plugin'] ) ) {
 			$plugins_updated[] = $options['plugin'];
@@ -997,8 +991,6 @@ class Updater {
 	 *
 	 * A failed update can leave the plugin missing until core restores it on
 	 * shutdown, so an unreadable file counts as unchanged.
-	 *
-	 * @return bool
 	 */
 	private function hasInstalledVersionChanged(): bool {
 		$plugin_file = WP_PLUGIN_DIR . '/' . $this->config->getPluginBasename();
@@ -1014,8 +1006,6 @@ class Updater {
 
 	/**
 	 * Get the name of this plugin's update lock.
-	 *
-	 * @return string
 	 */
 	private function getUpdateLockName(): string {
 		return 'wp_gh_' . $this->config->getPluginSlug() . '_update';
@@ -1023,13 +1013,11 @@ class Updater {
 
 	/**
 	 * Release the update lock if this request holds it.
-	 *
-	 * @return void
 	 */
 	private function releaseUpdateLock(): void {
 		if ( $this->holds_update_lock ) {
 			$this->holds_update_lock = false;
-			\WP_Upgrader::release_lock( $this->getUpdateLockName() );
+			WP_Upgrader::release_lock( $this->getUpdateLockName() );
 		}
 	}
 }

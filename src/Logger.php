@@ -45,7 +45,7 @@ class Logger {
 		}
 
 		$redacted = preg_replace(
-			array(
+			[
 				'/github_pat_[A-Za-z0-9_]+/',
 				'/ghp_[A-Za-z0-9]+/',
 				'/(X-Amz-Signature=)[^&\s]+/',
@@ -53,8 +53,8 @@ class Logger {
 				'/(access_token=)[^&\s]+/',
 				'/(sig=)[^&\s]+/',
 				'/(jwt=)[^&\s]+/',
-			),
-			array(
+			],
+			[
 				'github_pat_***',
 				'ghp_***',
 				'$1***',
@@ -62,7 +62,7 @@ class Logger {
 				'$1***',
 				'$1***',
 				'$1***',
-			),
+			],
 			$message
 		);
 
@@ -77,30 +77,29 @@ class Logger {
 	 * @param string $scope Logging scope (e.g. Updater, GitHubAPI, Admin).
 	 * @param string $message Main message.
 	 * @param array  $context Optional key/value context.
-	 * @return void
 	 */
-	public static function log( Config $config, string $level, string $scope, string $message, array $context = array() ): void {
+	public static function log( Config $config, string $level, string $scope, string $message, array $context = [] ): void {
 		$level = strtoupper( trim( $level ) );
 
-		if ( ! in_array( $level, array( 'WARN', 'ERROR' ), true ) ) {
+		if ( ! in_array( $level, [ 'WARN', 'ERROR' ], true ) ) {
 			return;
 		}
 
-		$parts = array();
+		$parts = [];
 		foreach ( $context as $key => $value ) {
 			if ( null === $value || '' === $value ) {
 				continue;
 			}
 
 			$normalized_key = strtolower( (string) $key );
-			if ( false !== strpos( $normalized_key, 'token' ) || false !== strpos( $normalized_key, 'password' ) || false !== strpos( $normalized_key, 'secret' ) ) {
+			if ( str_contains( $normalized_key, 'token' ) || str_contains( $normalized_key, 'password' ) || str_contains( $normalized_key, 'secret' ) ) {
 				$value = '[redacted]';
 			}
 
 			$parts[] = sprintf( '%s=%s', $key, $value );
 		}
 
-		$context_suffix = ! empty( $parts ) ? ' [' . implode( ' ', $parts ) . ']' : '';
+		$context_suffix = $parts !== [] ? ' [' . implode( ' ', $parts ) . ']' : '';
 
 		$log_message = sprintf(
 			'[WP GitHub Updater][%s][%s][%s] %s%s',

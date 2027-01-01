@@ -184,9 +184,8 @@ class Config {
 	 *
 	 * @param string $plugin_file Main plugin file path
 	 * @param array  $config Configuration options
-	 * @return Config
 	 */
-	public static function getInstance( $plugin_file = null, $config = [] ) {
+	public static function getInstance( $plugin_file = null, $config = [] ): self {
 		if ( ! $plugin_file ) {
 			wp_die( 'GitHub Updater: Plugin file is required to get Config instance' );
 		}
@@ -197,9 +196,7 @@ class Config {
 			$key = $plugin_file; // Fallback if realpath fails
 		}
 
-		if ( ! isset( self::$instances[ $key ] ) ) {
-			self::$instances[ $key ] = new self( $plugin_file, $config );
-		}
+		self::$instances[ $key ] ??= new self( $plugin_file, $config );
 
 		return self::$instances[ $key ];
 	}
@@ -679,7 +676,7 @@ class Config {
 
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Used for decryption, not code obfuscation
 		$decoded = base64_decode( $encrypted_data, true );
-		if ( $decoded === '' || $decoded === '0' || $decoded === false || !str_contains( $decoded, '::' ) ) {
+		if ( in_array($decoded, ['', '0', false], true) || !str_contains( $decoded, '::' ) ) {
 			return '';
 		}
 
@@ -687,7 +684,7 @@ class Config {
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Used for decryption, not code obfuscation
 		$iv = base64_decode( $iv_encoded, true );
 
-		if ( $iv === '' || $iv === '0' || $iv === false ) {
+		if ( in_array($iv, ['', '0', false], true) ) {
 			return '';
 		}
 

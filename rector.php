@@ -7,49 +7,31 @@
 declare(strict_types=1);
 
 use Rector\Config\RectorConfig;
-use Rector\Set\ValueObject\LevelSetList;
-use Rector\Set\ValueObject\SetList;
-use Rector\CodeQuality\Rector\Class_\InlineConstructorDefaultToPropertyRector;
-use Rector\CodingStyle\Rector\PostInc\PostIncDecToPreIncDecRector;
-use Rector\DeadCode\Rector\ClassMethod\RemoveUselessParamTagRector;
-use Rector\DeadCode\Rector\ClassMethod\RemoveUselessReturnTagRector;
-use Rector\TypeDeclaration\Rector\ClassMethod\AddVoidReturnTypeWhereNoReturnRector;
+use Rector\Php81\Rector\Array_\ArrayToFirstClassCallableRector;
+use Rector\TypeDeclaration\Rector\ClassMethod\StrictArrayParamDimFetchRector;
+use Rector\ValueObject\PhpVersion;
 
-return static function (RectorConfig $rectorConfig): void {
-  // Paths to refactor
-  $rectorConfig->paths([
+return RectorConfig::configure()
+  ->withPaths([
     __DIR__ . '/src',
-  ]);
-
-  // Skip files/folders
-  $rectorConfig->skip([
-    __DIR__ . '/vendor',
+  ])
+  ->withSkip([
     __DIR__ . '/src/admin/views', // Skip template files
-  ]);
-
+    // Closures cannot be unhooked with remove_action() / remove_filter()
+    ArrayToFirstClassCallableRector::class,
+    // Hook callbacks must tolerate unexpected values from other plugins
+    StrictArrayParamDimFetchRector::class,
+  ])
   // Set target PHP version
-  $rectorConfig->phpVersion(\Rector\ValueObject\PhpVersion::PHP_83);
-
-  // Apply rule sets
-  $rectorConfig->sets([
-    LevelSetList::UP_TO_PHP_83,
-    SetList::CODE_QUALITY,
-    SetList::CODING_STYLE,
-    SetList::DEAD_CODE,
-    SetList::EARLY_RETURN,
-    SetList::TYPE_DECLARATION,
-    SetList::STRICT_BOOLEANS,
-    SetList::INSTANCEOF,
-    SetList::PRIVATIZATION,
-  ]);
-
-  // Configure specific rules
-  $rectorConfig->rule(InlineConstructorDefaultToPropertyRector::class);
-  $rectorConfig->rule(AddVoidReturnTypeWhereNoReturnRector::class);
-  $rectorConfig->rule(RemoveUselessParamTagRector::class);
-  $rectorConfig->rule(RemoveUselessReturnTagRector::class);
-
-  // Import names
-  $rectorConfig->importNames();
-  $rectorConfig->importShortClasses();
-};
+  ->withPhpVersion(PhpVersion::PHP_83)
+  ->withPhpSets(php83: true)
+  // Early return and instanceof rules are part of codeQuality since Rector 2
+  ->withPreparedSets(
+    deadCode: true,
+    codeQuality: true,
+    codingStyle: true,
+    typeDeclarations: true,
+    privatization: true,
+  )
+  ->withImportNames(removeUnusedImports: false)
+  ->withIndent("\t", 1);

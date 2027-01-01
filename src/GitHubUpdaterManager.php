@@ -32,45 +32,33 @@ class GitHubUpdaterManager {
 
 	/**
 	 * Configuration instance
-	 *
-	 * @var Config
 	 */
-	private $config;
+	private readonly Config $config;
 
 	/**
 	 * GitHub API instance
-	 *
-	 * @var GitHubAPI|null
 	 */
-	private $github_api;
+	private ?GitHubAPI $github_api = null;
 
 	/**
 	 * Updater instance
-	 *
-	 * @var Updater|null
 	 */
-	private $updater;
+	private ?Updater $updater = null;
 
 	/**
 	 * Admin instance
-	 *
-	 * @var Admin|null
 	 */
-	private $admin;
+	private ?Admin $admin = null;
 
 	/**
 	 * Whether the manager has been initialized
-	 *
-	 * @var bool
 	 */
-	private $initialized = false;
+	private bool $initialized = false;
 
 	/**
 	 * CLI instance.
-	 *
-	 * @var CLI|null
 	 */
-	private $cli;
+	private ?CLI $cli = null;
 
 	/**
 	 * Constructor
@@ -88,7 +76,7 @@ class GitHubUpdaterManager {
 	 *     - capability: string (default: 'manage_options')
 	 *     - cli_command: string (default: '<plugin-directory>')
 	 */
-	public function __construct( $config_options = array() ) {
+	public function __construct( $config_options = [] ) {
 		// Extract plugin file
 		$plugin_file = $config_options['plugin_file'] ?? null;
 
@@ -111,7 +99,7 @@ class GitHubUpdaterManager {
 		// So we provide public methods for those
 
 		// Initialize on plugins_loaded
-		add_action( 'plugins_loaded', array( $this, 'init' ) );
+		add_action( 'plugins_loaded', [ $this, 'init' ] );
 	}
 
 	/**
@@ -176,8 +164,6 @@ class GitHubUpdaterManager {
 
 	/**
 	 * Check whether execution context is WP-CLI.
-	 *
-	 * @return bool
 	 */
 	private function isCliContext(): bool {
 		return defined( 'WP_CLI' ) && (bool) constant( 'WP_CLI' ) && class_exists( '\\WP_CLI' );
@@ -235,55 +221,43 @@ class GitHubUpdaterManager {
 
 	/**
 	 * Get Config instance
-	 *
-	 * @return Config
 	 */
-	public function getConfig() {
+	public function getConfig(): Config {
 		return $this->config;
 	}
 
 	/**
 	 * Get GitHub API instance
-	 *
-	 * @return GitHubAPI|null
 	 */
-	public function getGitHubAPI() {
+	public function getGitHubAPI(): ?GitHubAPI {
 		return $this->github_api;
 	}
 
 	/**
 	 * Get Updater instance
-	 *
-	 * @return Updater|null
 	 */
-	public function getUpdater() {
+	public function getUpdater(): ?Updater {
 		return $this->updater;
 	}
 
 	/**
 	 * Get Admin instance
-	 *
-	 * @return Admin|null
 	 */
-	public function getAdmin() {
+	public function getAdmin(): ?Admin {
 		return $this->admin;
 	}
 
 	/**
 	 * Get CLI instance.
-	 *
-	 * @return CLI|null
 	 */
-	public function getCLI() {
+	public function getCLI(): ?CLI {
 		return $this->cli;
 	}
 
 	/**
 	 * Check if the manager has been initialized
-	 *
-	 * @return bool
 	 */
-	public function isInitialized() {
+	public function isInitialized(): bool {
 		return $this->initialized;
 	}
 }
