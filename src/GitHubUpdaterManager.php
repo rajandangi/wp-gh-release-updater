@@ -30,34 +30,22 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class GitHubUpdaterManager {
 
-	/**
-	 * Configuration instance
-	 */
+	/** Configuration instance. */
 	private readonly Config $config;
 
-	/**
-	 * GitHub API instance
-	 */
+	/** GitHub API instance. */
 	private ?GitHubAPI $github_api = null;
 
-	/**
-	 * Updater instance
-	 */
+	/** Updater instance. */
 	private ?Updater $updater = null;
 
-	/**
-	 * Admin instance
-	 */
+	/** Admin instance. */
 	private ?Admin $admin = null;
 
-	/**
-	 * Whether the manager has been initialized
-	 */
+	/** Whether the manager has been initialized. */
 	private bool $initialized = false;
 
-	/**
-	 * CLI instance.
-	 */
+	/** CLI instance. */
 	private ?CLI $cli = null;
 
 	/**
@@ -77,94 +65,45 @@ class GitHubUpdaterManager {
 	 *     - cli_command: string (default: '<plugin-directory>')
 	 */
 	public function __construct( $config_options = [] ) {
-		// Extract plugin file
 		$plugin_file = $config_options['plugin_file'] ?? null;
 
 		if ( ! $plugin_file ) {
 			wp_die( 'GitHubUpdaterManager requires plugin_file parameter' );
 		}
 
-		// Create config instance - plugin info extracted automatically!
 		$this->config = Config::getInstance( $plugin_file, $config_options );
 
-		// Register hooks
-		$this->registerHooks();
-	}
-
-	/**
-	 * Register WordPress hooks
-	 */
-	private function registerHooks(): void {
-		// Activation/deactivation hooks must be registered in main plugin file
-		// So we provide public methods for those
-
-		// Initialize on plugins_loaded
 		add_action( 'plugins_loaded', [ $this, 'init' ] );
 	}
 
 	/**
 	 * Initialize the updater components
 	 *
-	 * Called automatically on plugins_loaded hook
+	 * Called automatically on plugins_loaded hook. Does nothing on the frontend.
 	 */
 	public function init(): void {
-		// Only initialize once
-		if ( $this->initialized ) {
+		if ( $this->initialized || ( ! is_admin() && ! $this->isCliContext() ) ) {
 			return;
 		}
 
-		// Load in admin area or WP-CLI context
-		if ( ! is_admin() && ! $this->isCliContext() ) {
-			return;
-		}
-
-		// Load dependencies
-		$this->loadDependencies();
-
-		// Initialize components
-		$this->initializeComponents();
-
-		$this->initialized = true;
-
-		// Allow others to hook after initialization
-		do_action( 'github_updater_initialized', $this );
-	}
-
-	/**
-	 * Load required files
-	 *
-	 * Note: With Composer autoloading, classes are loaded automatically.
-	 * This method is kept for backward compatibility but does nothing.
-	 */
-	private function loadDependencies(): void {
-		// Classes are autoloaded by Composer PSR-4
-	}
-
-	/**
-	 * Initialize all components
-	 */
-	private function initializeComponents(): void {
-		// Initialize GitHub API
 		$this->github_api = new GitHubAPI( $this->config );
+		$this->updater    = new Updater( $this->config, $this->github_api );
 
-		// Initialize Updater
-		$this->updater = new Updater( $this->config, $this->github_api );
-
-		// Initialize Admin interface
 		if ( is_admin() ) {
 			$this->admin = new Admin( $this->config, $this->github_api, $this->updater );
 		}
 
-		// Register WP-CLI commands
 		if ( $this->isCliContext() ) {
 			$this->cli = new CLI( $this->config, $this->updater );
 			$this->cli->register();
 		}
+
+		$this->initialized = true;
+
+		do_action( 'github_updater_initialized', $this );
 	}
 
-	/**
-	 * Check whether execution context is WP-CLI.
-	 */
+	/** Check whether execution context is WP-CLI. */
 	private function isCliContext(): bool {
 		return defined( 'WP_CLI' ) && (bool) constant( 'WP_CLI' ) && class_exists( '\\WP_CLI' );
 	}
@@ -175,16 +114,12 @@ class GitHubUpdaterManager {
 	 * Call this from register_activation_hook in your main plugin file
 	 */
 	public function activate(): void {
-		// Create default options
-		$default_options = $this->config->getDefaultOptions();
-
-		foreach ( $default_options as $key => $value ) {
+		foreach ( $this->config->getDefaultOptions() as $key => $value ) {
 			if ( $this->config->getOption( $key ) === false ) {
 				$this->config->addOption( $key, $value );
 			}
 		}
 
-		// Allow others to hook after activation
 		do_action( 'github_updater_activated', $this );
 	}
 
@@ -194,9 +129,6 @@ class GitHubUpdaterManager {
 	 * Call this from register_deactivation_hook in your main plugin file
 	 */
 	public function deactivate(): void {
-		// No package-owned temp files to clean. download_url() temp paths live in WP's tmp; the upgrader owns lifecycle.
-
-		// Allow others to hook after deactivation
 		do_action( 'github_updater_deactivated', $this );
 	}
 
@@ -206,57 +138,39 @@ class GitHubUpdaterManager {
 	 * Call this from uninstall hook to completely remove all data
 	 */
 	public function uninstall(): void {
-		// Delete all plugin options
-		$option_keys = array_keys( $this->config->getDefaultOptions() );
-
-		foreach ( $option_keys as $key ) {
+		foreach ( array_keys( $this->config->getDefaultOptions() ) as $key ) {
 			$this->config->deleteOption( $key );
 		}
 
-		// No package-owned temp files to clean. download_url() temp paths live in WP's tmp; the upgrader owns lifecycle.
-
-		// Allow others to hook after uninstall
 		do_action( 'github_updater_uninstalled', $this );
 	}
 
-	/**
-	 * Get Config instance
-	 */
+	/** Get Config instance. */
 	public function getConfig(): Config {
 		return $this->config;
 	}
 
-	/**
-	 * Get GitHub API instance
-	 */
+	/** Get GitHub API instance. */
 	public function getGitHubAPI(): ?GitHubAPI {
 		return $this->github_api;
 	}
 
-	/**
-	 * Get Updater instance
-	 */
+	/** Get Updater instance. */
 	public function getUpdater(): ?Updater {
 		return $this->updater;
 	}
 
-	/**
-	 * Get Admin instance
-	 */
+	/** Get Admin instance. */
 	public function getAdmin(): ?Admin {
 		return $this->admin;
 	}
 
-	/**
-	 * Get CLI instance.
-	 */
+	/** Get CLI instance. */
 	public function getCLI(): ?CLI {
 		return $this->cli;
 	}
 
-	/**
-	 * Check if the manager has been initialized
-	 */
+	/** Check if the manager has been initialized. */
 	public function isInitialized(): bool {
 		return $this->initialized;
 	}

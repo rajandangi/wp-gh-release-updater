@@ -18,62 +18,32 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Logger {
 
 	/**
+	 * Redaction patterns and replacements, applied in order.
+	 *
+	 * The Authorization pattern keeps trailing punctuation, captured by the lookbehind.
+	 */
+	private const array REDACTIONS = [
+		'/(Authorization:\s*(?:token|Bearer))\s+\S+(?<=([.,;])|)/i' => '$1 ***$2',
+		'/github_pat_[A-Za-z0-9_]+/' => 'github_pat_***',
+		'/ghp_[A-Za-z0-9]+/' => 'ghp_***',
+		'/(X-Amz-Signature|X-Amz-Credential|access_token|sig|jwt)=[^&\s]+/' => '$1=***',
+	];
+
+	/**
 	 * Redact tokens, Authorization headers, and signed download URL credentials.
 	 *
 	 * @param string $message Message to sanitize.
 	 * @return string Sanitized message.
 	 */
 	public static function redact( string $message ): string {
-		$original_message = $message;
-		$message          = preg_replace_callback(
-			'/(Authorization:\s*(?:token|Bearer))\s+\S+/i',
-			static function ( array $matches ): string {
-				$suffix     = '';
-				$credential = $matches[0];
-
-				if ( preg_match( '/[.,;]$/', $credential, $punctuation ) ) {
-					$suffix = $punctuation[0];
-				}
-
-				return $matches[1] . ' ***' . $suffix;
-			},
-			$message
-		);
-
-		if ( ! is_string( $message ) ) {
-			return $original_message;
-		}
-
-		$redacted = preg_replace(
-			[
-				'/github_pat_[A-Za-z0-9_]+/',
-				'/ghp_[A-Za-z0-9]+/',
-				'/(X-Amz-Signature=)[^&\s]+/',
-				'/(X-Amz-Credential=)[^&\s]+/',
-				'/(access_token=)[^&\s]+/',
-				'/(sig=)[^&\s]+/',
-				'/(jwt=)[^&\s]+/',
-			],
-			[
-				'github_pat_***',
-				'ghp_***',
-				'$1***',
-				'$1***',
-				'$1***',
-				'$1***',
-				'$1***',
-			],
-			$message
-		);
-
-		return is_string( $redacted ) ? $redacted : $message;
+		return preg_replace( array_keys( self::REDACTIONS ), array_values( self::REDACTIONS ), $message ) ?? $message;
 	}
 
 	/**
-	 * Write warning/error entry to server logs.
+	 * Write a redacted warning/error entry to server logs.
 	 *
 	 * @param Config $config Config instance.
-	 * @param string $level Log level (WARN|ERROR).
+	 * @param string $level Log level (WARN|ERROR). Other levels are ignored.
 	 * @param string $scope Logging scope (e.g. Updater, GitHubAPI, Admin).
 	 * @param string $message Main message.
 	 * @param array  $context Optional key/value context.
@@ -87,32 +57,18 @@ class Logger {
 
 		$parts = [];
 		foreach ( $context as $key => $value ) {
-			if ( null === $value || '' === $value ) {
-				continue;
+			if ( null !== $value && '' !== $value ) {
+				$parts[] = $key . '=' . ( preg_match( '/token|password|secret/i', (string) $key ) ? '[redacted]' : $value );
 			}
-
-			$normalized_key = strtolower( (string) $key );
-			if ( str_contains( $normalized_key, 'token' ) || str_contains( $normalized_key, 'password' ) || str_contains( $normalized_key, 'secret' ) ) {
-				$value = '[redacted]';
-			}
-
-			$parts[] = sprintf( '%s=%s', $key, $value );
 		}
 
-		$context_suffix = $parts !== [] ? ' [' . implode( ' ', $parts ) . ']' : '';
+		$entry = sprintf( '[WP GitHub Updater][%s][%s][%s] %s', $config->getPluginSlug(), $level, $scope, $message );
 
-		$log_message = sprintf(
-			'[WP GitHub Updater][%s][%s][%s] %s%s',
-			$config->getPluginSlug(),
-			$level,
-			$scope,
-			self::redact( $message ),
-			$context_suffix
-		);
-
-		$log_message = self::redact( $log_message );
+		if ( [] !== $parts ) {
+			$entry .= ' [' . implode( ' ', $parts ) . ']';
+		}
 
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Operational updater warnings/errors should appear in server logs.
-		error_log( $log_message );
+		error_log( self::redact( $entry ) );
 	}
 }

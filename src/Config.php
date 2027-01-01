@@ -2,9 +2,6 @@
 /**
  * Configuration class for GitHub Release Updater Utility
  *
- * This utility automatically extracts ALL plugin information from the host plugin,
- * including the slug from the filename. Zero configuration needed!
- *
  * @package WPGitHubReleaseUpdater
  */
 
@@ -16,164 +13,56 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Configuration class
+ * Per-plugin configuration.
  *
- * Extracts plugin info (including slug) automatically from the consuming plugin.
- * Creates all necessary prefixes from the auto-detected slug.
+ * Reads plugin info from the consuming plugin's file and derives every option,
+ * AJAX, asset, and nonce name from its slug, so plugins never share state.
  */
 class Config {
 
-	/**
-	 * Plugin slug.
-	 *
-	 * @var string
-	 */
-	private $plugin_slug;
+	private const string CIPHER = 'AES-256-CBC';
+
+	/** Slug taken from the main plugin file name. */
+	private readonly string $plugin_slug;
+
+	/** Name from the plugin header. */
+	private readonly string $plugin_name;
+
+	/** Version from the plugin header. */
+	private readonly string $plugin_version;
+
+	/** Text domain from the plugin header. */
+	private readonly string $text_domain;
+
+	/** URL of the plugin directory. */
+	private readonly string $plugin_url;
+
+	/** Path of the main file relative to the plugins directory. */
+	private readonly string $plugin_basename;
+
+	/** URL of this package's source directory. */
+	private readonly string $updater_url;
+
+	/** Database prefix plus plugin slug. */
+	private readonly string $option_prefix;
+
+	/** Parent menu slug. */
+	private readonly string $menu_parent;
+
+	/** Admin menu title. */
+	private readonly string $menu_title;
+
+	/** Admin page title. */
+	private readonly string $page_title;
+
+	/** Capability required to open the settings page. */
+	private readonly string $capability;
+
+	/** Base WP-CLI command, e.g. my-plugin. */
+	private readonly string $cli_command;
 
 	/**
-	 * Plugin name.
-	 *
-	 * @var string
-	 */
-	private $plugin_name;
-
-	/**
-	 * Plugin version.
-	 *
-	 * @var string
-	 */
-	private $plugin_version;
-
-	/**
-	 * Plugin URL.
-	 *
-	 * @var string
-	 */
-	private $plugin_url;
-
-	/**
-	 * Plugin basename.
-	 *
-	 * @var string
-	 */
-	private $plugin_basename;
-
-	/**
-	 * Text domain for translations.
-	 *
-	 * @var string
-	 */
-	private $text_domain;
-
-	/**
-	 * Updater directory path.
-	 *
-	 * @var string
-	 */
-	private $updater_dir;
-
-	/**
-  * Updater URL.
-  */
- private readonly string $updater_url;
-
-	/**
-  * Option prefix for database options.
-  */
- private readonly string $option_prefix;
-
-	/**
-	 * Asset prefix for script/style handles.
-	 *
-	 * @var string
-	 */
-	private $asset_prefix;
-
-	/**
-  * Nonce name for security verification.
-  */
- private readonly string $nonce_name;
-
-	/**
-	 * Parent menu slug for admin page.
-	 *
-	 * @var string
-	 */
-	private $menu_parent;
-
-	/**
-	 * Menu title for admin page.
-	 *
-	 * @var string
-	 */
-	private $menu_title;
-
-	/**
-	 * Page title for admin page.
-	 *
-	 * @var string
-	 */
-	private $page_title;
-
-	/**
-	 * Capability required to access settings.
-	 *
-	 * @var string
-	 */
-	private $capability;
-
-	/**
-  * Base WP-CLI command path.
-  *
-  * Example: my-plugin
-  */
- private string $cli_command;
-
-	/**
-	 * Settings page slug.
-	 *
-	 * @var string
-	 */
-	private $settings_page_slug;
-
-	/**
-  * Settings group name.
-  */
- private readonly string $settings_group;
-
-	/**
-  * AJAX action name for checking updates.
-  */
- private readonly string $ajax_check_action;
-
-	/**
-  * AJAX action name for performing updates.
-  */
- private readonly string $ajax_update_action;
-
-	/**
-  * AJAX action name for testing repository connection.
-  */
- private readonly string $ajax_test_repo_action;
-
-	/**
-  * AJAX action name for clearing cache.
-  */
- private readonly string $ajax_clear_cache_action;
-
-	/**
-  * Script handle for enqueuing JavaScript.
-  */
- private readonly string $script_handle;
-
-	/**
-  * Style handle for enqueuing CSS.
-  */
- private readonly string $style_handle;
-
-	/**
-	 * Instance registry - keyed by plugin file path
-	 * This prevents config collision when multiple plugins use this updater
+	 * Instances keyed by plugin file path, so plugins using this updater do not collide.
 	 *
 	 * @var array<string, Config>
 	 */
@@ -190,190 +79,34 @@ class Config {
 			wp_die( 'GitHub Updater: Plugin file is required to get Config instance' );
 		}
 
-		// Use realpath to normalize the path for consistent keying
-		$key = realpath( $plugin_file );
-		if ( false === $key ) {
-			$key = $plugin_file; // Fallback if realpath fails
-		}
-
-		self::$instances[ $key ] ??= new self( $plugin_file, $config );
-
-		return self::$instances[ $key ];
+		return self::$instances[ self::resolvePath( $plugin_file ) ] ??= new self( $plugin_file, $config );
 	}
 
 	/**
-  * Clear instance for a specific plugin (useful for testing)
-  *
-  * @param string $plugin_file Main plugin file path
-  */
- public static function clearInstance( $plugin_file ): void {
-		$key = realpath( $plugin_file );
-		if ( false === $key ) {
-			$key = $plugin_file;
-		}
-
-		unset( self::$instances[ $key ] );
+	 * Clear instance for a specific plugin (useful for testing)
+	 *
+	 * @param string $plugin_file Main plugin file path
+	 */
+	public static function clearInstance( $plugin_file ): void {
+		unset( self::$instances[ self::resolvePath( $plugin_file ) ] );
 	}
 
-	/**
-  * Clear all instances (useful for testing)
-  */
- public static function clearAllInstances(): void {
+	/** Clear all instances (useful for testing). */
+	public static function clearAllInstances(): void {
 		self::$instances = [];
 	}
 
 	/**
 	 * Constructor
 	 *
-	 * Automatically extracts plugin info from the plugin file headers.
-	 * Plugin slug is auto-detected from filename.
-	 *
 	 * @param string $plugin_file Main plugin file path (__FILE__ from consuming plugin)
-	 * @param array  $config Configuration options
-	 *    Required:
-	 *      - menu_title: string - Admin menu title (e.g., 'My Plugin Updates')
-	 *      - page_title: string - Admin page title (e.g., 'My Plugin GitHub Updater')
-	 *
-	 *    Optional:
-	 *      - menu_parent: string (default: 'tools.php')
-	 *      - capability: string (default: 'manage_options')
-	 *      - cli_command: string (default: '<plugin-directory>')
+	 * @param array  $config Configuration options, as documented on GitHubUpdaterManager.
 	 */
 	private function __construct( $plugin_file = null, $config = [] ) {
 		if ( ! $plugin_file || ! file_exists( $plugin_file ) ) {
 			wp_die( 'GitHub Updater: Invalid plugin file provided' );
 		}
 
-		// Validate required configuration
-		$this->validateConfig( $config );
-
-		// Set plugin paths
-		$this->plugin_url      = plugin_dir_url( $plugin_file );
-		$this->plugin_basename = plugin_basename( $plugin_file );
-
-		// Set updater manager paths (resolved from this file's location)
-		$this->updater_dir = trailingslashit( __DIR__ );
-		$this->updater_url = $this->resolveUpdaterUrl( $plugin_file );
-
-		// Extract plugin data from file headers
-		$plugin_data          = $this->extractPluginData( $plugin_file );
-		$this->plugin_name    = $plugin_data['name'];
-		$this->plugin_version = $plugin_data['version'];
-		$this->text_domain    = $plugin_data['text_domain'];
-
-		// Auto-detect slug from filename (no override option)
-		$this->plugin_slug = $plugin_data['slug'];
-
-		// Get WordPress database table prefix
-		global $wpdb;
-		$db_prefix = $wpdb->prefix;
-
-		// Use plugin slug for all prefixes (guaranteed unique by WordPress)
-		$option_suffix = $this->plugin_slug . '_';
-		$ajax_prefix   = $this->plugin_slug . '_';
-		$asset_prefix  = str_replace( '_', '-', $this->plugin_slug ) . '-';
-		$nonce_name    = $this->plugin_slug . '_nonce';
-
-		// Set prefixes (wpdb prefix + plugin slug is sufficient for uniqueness)
-		$this->option_prefix = $db_prefix . $option_suffix;
-		$this->asset_prefix  = $asset_prefix;
-		$this->nonce_name    = $nonce_name;
-
-		// AJAX action names (use local variable, no need to store as property)
-		$this->ajax_check_action       = $ajax_prefix . 'check';
-		$this->ajax_update_action      = $ajax_prefix . 'update';
-		$this->ajax_test_repo_action   = $ajax_prefix . 'test_repo';
-		$this->ajax_clear_cache_action = $ajax_prefix . 'clear_cache';
-
-		// Asset handles - use 'updater' suffix to avoid conflicts with plugin's own admin scripts
-		$this->script_handle = $asset_prefix . 'updater-admin';
-		$this->style_handle  = $asset_prefix . 'updater-admin';
-
-		// Admin menu settings (menu_title and page_title are required)
-		$this->menu_parent = $config['menu_parent'] ?? 'tools.php';
-		$this->menu_title  = $config['menu_title'];
-		$this->page_title  = $config['page_title'];
-		$this->capability  = $config['capability'] ?? 'manage_options';
-
-		// WP-CLI command path
-		$default_cli_command = $this->buildDefaultCliCommand();
-		$requested_command   = $config['cli_command'] ?? $default_cli_command;
-		$this->cli_command   = $this->sanitizeCliCommandPath( (string) $requested_command );
-
-		if ( '' === $this->cli_command ) {
-			$this->cli_command = $default_cli_command;
-		}
-
-		// Generate settings page slug and group from plugin slug
-		$this->settings_page_slug = str_replace( '_', '-', $this->plugin_slug ) . '-updater-settings';
-		$this->settings_group     = $this->plugin_slug . '_updater_settings';
-	}
-
-	/**
-  * Build default WP-CLI command path.
-  *
-  * Uses plugin directory name when available to reduce conflicts between
-  * environments like "my-plugin" and "my-plugin-development".
-  */
- private function buildDefaultCliCommand(): string {
-		$plugin_dir = dirname( $this->plugin_basename );
-
-		if ( '.' === $plugin_dir || '' === $plugin_dir ) {
-			$plugin_dir = $this->plugin_slug;
-		}
-
-		$plugin_dir = strtolower( (string) preg_replace( '/[^a-zA-Z0-9_-]+/', '-', $plugin_dir ) );
-		$plugin_dir = trim( $plugin_dir, '-_' );
-
-		if ( '' === $plugin_dir ) {
-			return $this->plugin_slug;
-		}
-
-		return $plugin_dir;
-	}
-
-	/**
-  * Sanitize WP-CLI command path.
-  *
-  * Allows multi-part command paths (space-separated).
-  *
-  * @param string $command WP-CLI command path.
-  */
- private function sanitizeCliCommandPath( string $command ): string {
-		$command = strtolower( trim( $command ) );
-
-		if ( '' === $command ) {
-			return '';
-		}
-
-		$segments           = preg_split( '/\s+/', $command );
-		$sanitized_segments = [];
-
-		foreach ( $segments as $segment ) {
-			$segment = preg_replace( '/[^a-zA-Z0-9_-]+/', '-', $segment );
-			$segment = trim( (string) $segment, '-_' );
-
-			if ( '' !== $segment ) {
-				$sanitized_segments[] = $segment;
-			}
-		}
-
-		if ( $sanitized_segments === [] ) {
-			return '';
-		}
-
-		return implode( ' ', $sanitized_segments );
-	}
-
-	/**
-	 * Validate required configuration
-	 *
-	 * @param array $config Configuration array
-	 */
-	private function validateConfig( $config ): void {
-		// Slug is optional - will be auto-detected from filename if not provided
-
-		// Check for required menu settings
 		if ( empty( $config['menu_title'] ) ) {
 			wp_die( 'GitHub Updater Configuration Error: "menu_title" is required' );
 		}
@@ -381,82 +114,92 @@ class Config {
 		if ( empty( $config['page_title'] ) ) {
 			wp_die( 'GitHub Updater Configuration Error: "page_title" is required' );
 		}
-	}
 
-	/**
-	 * Extract plugin data from plugin file headers
-	 *
-	 * @param string $plugin_file Plugin file path
-	 * @return array Plugin data
-	 */
-	private function extractPluginData( $plugin_file ): array {
-		// Load WordPress' canonical plugin header parser when this package
-		// is booted in WP-CLI, where admin includes may not be loaded yet.
+		// WP-CLI may boot this package before admin includes are loaded.
 		if ( ! function_exists( 'get_plugin_data' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		}
 
 		$plugin_data = get_plugin_data( $plugin_file, false, false );
 
-		// Extract slug from file name or sanitize plugin name
-		$file_name = basename( $plugin_file, '.php' );
-		$slug      = sanitize_title( $file_name );
-
-		return ['name'        => $plugin_data['Name'] ?? 'Unknown Plugin', 'version'     => $plugin_data['Version'] ?? '1.0.0', 'text_domain' => $plugin_data['TextDomain'] ?? $slug, 'slug'        => $slug];
+		$this->plugin_slug     = sanitize_title( basename( $plugin_file, '.php' ) );
+		$this->plugin_name     = $plugin_data['Name'] ?? 'Unknown Plugin';
+		$this->plugin_version  = $plugin_data['Version'] ?? '1.0.0';
+		$this->text_domain     = $plugin_data['TextDomain'] ?? $this->plugin_slug;
+		$this->plugin_url      = plugin_dir_url( $plugin_file );
+		$this->plugin_basename = plugin_basename( $plugin_file );
+		$this->updater_url     = $this->resolveUpdaterUrl( $plugin_file );
+		$this->option_prefix   = $GLOBALS['wpdb']->prefix . $this->plugin_slug . '_';
+		$this->menu_parent     = $config['menu_parent'] ?? 'tools.php';
+		$this->menu_title      = $config['menu_title'];
+		$this->page_title      = $config['page_title'];
+		$this->capability      = $config['capability'] ?? 'manage_options';
+		$this->cli_command     = $this->resolveCliCommand( (string) ( $config['cli_command'] ?? '' ) );
 	}
 
 	/**
-	 * Get plugin slug
+	 * Sanitize the requested WP-CLI command path, which may have several words.
+	 *
+	 * Falls back to the plugin directory name, which keeps environments like
+	 * "my-plugin" and "my-plugin-development" apart, and then to the slug.
+	 *
+	 * @param string $requested Requested command path.
 	 */
+	private function resolveCliCommand( string $requested ): string {
+		$sanitize  = static fn( string $segment ): string => trim( (string) preg_replace( '/[^a-z0-9_-]+/', '-', strtolower( $segment ) ), '-_' );
+		$segments  = array_map( $sanitize, (array) preg_split( '/\s+/', $requested ) );
+		$directory = dirname( $this->plugin_basename );
+
+		$candidates = [
+			implode( ' ', array_filter( $segments, static fn( string $segment ): bool => '' !== $segment ) ),
+			$sanitize( '.' === $directory ? $this->plugin_slug : $directory ),
+		];
+
+		foreach ( $candidates as $candidate ) {
+			if ( '' !== $candidate ) {
+				return $candidate;
+			}
+		}
+
+		return $this->plugin_slug;
+	}
+
+	/** Get plugin slug. */
 	public function getPluginSlug(): string {
 		return $this->plugin_slug;
 	}
 
-	/**
-	 * Get plugin name
-	 */
+	/** Get plugin name. */
 	public function getPluginName(): string {
 		return $this->plugin_name;
 	}
 
-	/**
-	 * Get plugin version
-	 */
+	/** Get plugin version. */
 	public function getPluginVersion(): string {
 		return $this->plugin_version;
 	}
 
-	/**
-	 * Get plugin URL
-	 */
+	/** Get plugin URL. */
 	public function getPluginUrl(): string {
 		return $this->plugin_url;
 	}
 
-	/**
-	 * Get updater manager directory
-	 */
+	/** Get updater manager directory. */
 	public function getUpdaterDir(): string {
-		return $this->updater_dir;
+		return trailingslashit( __DIR__ );
 	}
 
-	/**
-	 * Get updater manager URL
-	 */
+	/** Get updater manager URL. */
 	public function getUpdaterUrl(): string {
 		return $this->updater_url;
 	}
 
-	/**
-	 * Get plugin basename
-	 */
+	/** Get plugin basename. */
 	public function getPluginBasename(): string {
 		return $this->plugin_basename;
 	}
 
-	/**
-	 * Get option prefix
-	 */
+	/** Get option prefix. */
 	public function getOptionPrefix(): string {
 		return $this->option_prefix;
 	}
@@ -471,132 +214,100 @@ class Config {
 		return $this->option_prefix . $option_name;
 	}
 
-	/**
-	 * Get menu parent
-	 */
+	/** Get menu parent. */
 	public function getMenuParent(): string {
 		return $this->menu_parent;
 	}
 
-	/**
-	 * Get menu title
-	 */
+	/** Get menu title. */
 	public function getMenuTitle(): string {
 		return $this->menu_title;
 	}
 
-	/**
-	 * Get page title
-	 */
+	/** Get page title. */
 	public function getPageTitle(): string {
 		return $this->page_title;
 	}
 
-	/**
-	 * Get capability required
-	 */
+	/** Get capability required. */
 	public function getCapability(): string {
 		return $this->capability;
 	}
 
-	/**
-  * Get base WP-CLI command path.
-  */
- public function getCliCommand(): string {
+	/** Get base WP-CLI command path. */
+	public function getCliCommand(): string {
 		return $this->cli_command;
 	}
 
-	/**
-	 * Get settings page slug
-	 */
+	/** Get settings page slug. */
 	public function getSettingsPageSlug(): string {
-		return $this->settings_page_slug;
+		return $this->getAssetPrefix() . 'updater-settings';
 	}
 
-	/**
-	 * Get settings group
-	 */
+	/** Get settings group. */
 	public function getSettingsGroup(): string {
-		return $this->settings_group;
+		return $this->plugin_slug . '_updater_settings';
 	}
 
-	/**
-	 * Get settings section
-	 */
+	/** Get settings section. */
 	public function getSettingsSection(): string {
 		return $this->plugin_slug . '_main';
 	}
 
-	/**
-	 * Get AJAX check action
-	 */
+	/** Get AJAX check action. */
 	public function getAjaxCheckAction(): string {
-		return $this->ajax_check_action;
+		return $this->plugin_slug . '_check';
 	}
 
-	/**
-	 * Get AJAX update action
-	 */
+	/** Get AJAX update action. */
 	public function getAjaxUpdateAction(): string {
-		return $this->ajax_update_action;
+		return $this->plugin_slug . '_update';
 	}
 
-	/**
-	 * Get AJAX test repo action
-	 */
+	/** Get AJAX test repo action. */
 	public function getAjaxTestRepoAction(): string {
-		return $this->ajax_test_repo_action;
+		return $this->plugin_slug . '_test_repo';
 	}
 
-	/**
-	 * Get AJAX clear cache action
-	 */
+	/** Get AJAX clear cache action. */
 	public function getAjaxClearCacheAction(): string {
-		return $this->ajax_clear_cache_action;
+		return $this->plugin_slug . '_clear_cache';
 	}
 
-	/**
-	 * Get nonce name
-	 */
+	/** Get nonce name. */
 	public function getNonceName(): string {
-		return $this->nonce_name;
+		return $this->plugin_slug . '_nonce';
 	}
 
-	/**
-	 * Get text domain
-	 */
+	/** Get text domain. */
 	public function getTextDomain(): string {
 		return $this->text_domain;
 	}
 
-	/**
-	 * Get script handle
-	 */
+	/** Get script handle. The suffix avoids clashes with the plugin's own admin scripts. */
 	public function getScriptHandle(): string {
-		return $this->script_handle;
+		return $this->getAssetPrefix() . 'updater-admin';
 	}
 
-	/**
-	 * Get style handle
-	 */
+	/** Get style handle. */
 	public function getStyleHandle(): string {
-		return $this->style_handle;
+		return $this->getAssetPrefix() . 'updater-admin';
 	}
 
-	/**
-	 * Get asset prefix
-	 */
+	/** Get asset prefix. */
 	public function getAssetPrefix(): string {
-		return $this->asset_prefix;
+		return str_replace( '_', '-', $this->plugin_slug ) . '-';
 	}
 
-	/**
-	 * Get all default options
-	 *
-	 * @return array Default options
-	 */
+	/** Get all default options. */
 	public function getDefaultOptions(): array {
-		return ['repository_url'   => '', 'access_token'     => '', 'last_checked'     => 0, 'latest_version'   => '', 'update_available' => false];
+		return [
+			'repository_url'   => '',
+			'access_token'     => '',
+			'last_checked'     => 0,
+			'latest_version'   => '',
+			'update_available' => false,
+		];
 	}
 
 	/**
@@ -643,9 +354,7 @@ class Config {
 	}
 
 	/**
-	 * Encrypt sensitive data using WordPress salts
-	 *
-	 * Uses AES-256-CBC encryption with WordPress authentication salts as key material.
+	 * Encrypt sensitive data, keyed from the WordPress salts
 	 *
 	 * @param string $data Data to encrypt
 	 * @return string Encrypted data (base64: encrypted::iv) or empty string on failure
@@ -655,9 +364,8 @@ class Config {
 			return '';
 		}
 
-		$method    = 'AES-256-CBC';
-		$iv        = openssl_random_pseudo_bytes( openssl_cipher_iv_length( $method ) );
-		$encrypted = openssl_encrypt( $data, $method, $this->getEncryptionKey(), 0, $iv );
+		$iv        = openssl_random_pseudo_bytes( openssl_cipher_iv_length( self::CIPHER ) );
+		$encrypted = openssl_encrypt( $data, self::CIPHER, $this->getEncryptionKey(), 0, $iv );
 
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Used for encryption, not code obfuscation
 		return $encrypted ? base64_encode( $encrypted . '::' . base64_encode( $iv ) ) : '';
@@ -670,56 +378,41 @@ class Config {
 	 * @return string Decrypted data or empty string on failure
 	 */
 	public function decrypt( $encrypted_data ): string {
-		if ( empty( $encrypted_data ) ) {
-			return '';
-		}
-
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Used for decryption, not code obfuscation
-		$decoded = base64_decode( $encrypted_data, true );
-		if ( in_array($decoded, ['', '0', false], true) || !str_contains( $decoded, '::' ) ) {
+		// phpcs:disable WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Used for decryption, not code obfuscation
+		$decoded = (string) base64_decode( (string) $encrypted_data, true );
+		if ( ! str_contains( $decoded, '::' ) ) {
 			return '';
 		}
 
 		[$encrypted, $iv_encoded] = explode( '::', $decoded, 2 );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Used for decryption, not code obfuscation
-		$iv = base64_decode( $iv_encoded, true );
+		$iv                       = (string) base64_decode( $iv_encoded, true );
+		// phpcs:enable
 
-		if ( in_array($iv, ['', '0', false], true) ) {
+		if ( '' === $iv || '0' === $iv ) {
 			return '';
 		}
 
-		$decrypted = openssl_decrypt( $encrypted, 'AES-256-CBC', $this->getEncryptionKey(), 0, $iv );
-		return false !== $decrypted ? $decrypted : '';
+		return (string) openssl_decrypt( $encrypted, self::CIPHER, $this->getEncryptionKey(), 0, $iv );
 	}
 
-	/**
-	 * Get encryption key from WordPress salts
-	 *
-	 * @return string Encryption key (32 bytes for AES-256)
-	 */
+	/** Derive the 32-byte AES-256 key from this site's WordPress salts. */
 	private function getEncryptionKey(): string {
-		// Use WordPress authentication salts to create a unique key
-		// This ensures the key is unique per WordPress installation
-		$salt_keys = ['AUTH_KEY', 'SECURE_AUTH_KEY', 'LOGGED_IN_KEY', 'NONCE_KEY'];
-
 		$key_material = '';
-		foreach ( $salt_keys as $salt_key ) {
+		foreach ( ['AUTH_KEY', 'SECURE_AUTH_KEY', 'LOGGED_IN_KEY', 'NONCE_KEY'] as $salt_key ) {
 			if ( defined( $salt_key ) ) {
 				$key_material .= constant( $salt_key );
 			}
 		}
 
-		// If no salts defined, fall back to wp_salt
-		if ( $key_material === '' || $key_material === '0' ) {
+		if ( '' === $key_material || '0' === $key_material ) {
 			$key_material = wp_salt( 'auth' );
 		}
 
-		// Hash to get consistent 32-byte key for AES-256
 		return hash( 'sha256', $key_material, true );
 	}
 
 	/**
-	 * Save encrypted access token
+	 * Save encrypted access token. An empty token deletes the option.
 	 *
 	 * @param string $token Access token to encrypt and save
 	 * @return bool Success status
@@ -728,7 +421,6 @@ class Config {
 		$token = is_string( $token ) ? trim( $token ) : '';
 
 		if ( '' === $token || '0' === $token ) {
-			// If token is empty, delete the option
 			return $this->deleteOption( 'access_token' );
 		}
 
@@ -737,73 +429,51 @@ class Config {
 			return true;
 		}
 
-		// If an encrypted value is passed in, store it directly.
-		if ( '' !== $this->decrypt( $token ) ) {
-			return $this->updateOption( 'access_token', $token );
-		}
-
-		$encrypted_token = $this->encrypt( $token );
-		return $this->updateOption( 'access_token', $encrypted_token );
+		// Store an already encrypted value as it is.
+		return $this->updateOption( 'access_token', '' !== $this->decrypt( $token ) ? $token : $this->encrypt( $token ) );
 	}
 
-	/**
-	 * Get decrypted access token
-	 *
-	 * @return string Decrypted access token
-	 */
+	/** Get decrypted access token. */
 	public function getAccessToken(): string {
-		$encrypted_token = $this->getOption( 'access_token', '' );
-
-		if ( empty( $encrypted_token ) ) {
-			return '';
-		}
-
-		return $this->decrypt( $encrypted_token );
+		return $this->decrypt( $this->getOption( 'access_token', '' ) );
 	}
 
-	/**
-	 * Get cache key prefix for GitHub API caching
-	 *
-	 * @return string Cache key prefix
-	 */
+	/** Get cache key prefix for GitHub API caching. */
 	public function getCachePrefix(): string {
 		return $this->option_prefix . 'github_cache_';
 	}
 
-	/**
-	 * Get cache duration in seconds
-	 * Default: 60 seconds (1 minute)
-	 *
-	 * @return int Cache duration in seconds
-	 */
+	/** Get cache duration in seconds. */
 	public function getCacheDuration(): int {
-		// Fixed 1-minute cache as per requirements
 		return 60;
 	}
 
 	/**
-  * Resolve the updater URL from __DIR__ relative to the plugin root.
-  *
-  * Works regardless of whether the package lives in vendor/ or vendor_prefixed/.
-  *
-  * @param string $plugin_file Main plugin file path.
-  */
- private function resolveUpdaterUrl( string $plugin_file ): string {
-		$plugin_dir_real = realpath( dirname( $plugin_file ) );
-		$plugin_dir      = wp_normalize_path( false !== $plugin_dir_real ? $plugin_dir_real : dirname( $plugin_file ) );
+	 * Resolve symlinks in a path, or return it unchanged if it does not exist.
+	 *
+	 * @param string $path File or directory path.
+	 */
+	private static function resolvePath( $path ): string {
+		$real_path = realpath( $path );
 
-		$updater_dir_real = realpath( __DIR__ );
-		$updater_dir      = wp_normalize_path( false !== $updater_dir_real ? $updater_dir_real : __DIR__ );
+		return false === $real_path ? $path : $real_path;
+	}
 
-		$plugin_dir_prefix = trailingslashit( untrailingslashit( $plugin_dir ) );
+	/**
+	 * Resolve this package's URL from its location inside the plugin.
+	 *
+	 * Works whether the package lives in vendor/ or vendor_prefixed/.
+	 *
+	 * @param string $plugin_file Main plugin file path.
+	 */
+	private function resolveUpdaterUrl( string $plugin_file ): string {
+		$plugin_dir  = trailingslashit( wp_normalize_path( self::resolvePath( dirname( $plugin_file ) ) ) );
+		$updater_dir = trailingslashit( wp_normalize_path( self::resolvePath( __DIR__ ) ) );
 
-		// Get the relative path from the plugin root to this file's directory.
-		if ( str_starts_with( trailingslashit( $updater_dir ), $plugin_dir_prefix ) ) {
-			$relative = ltrim( substr( $updater_dir, strlen( untrailingslashit( $plugin_dir ) ) ), '/' );
-			return trailingslashit( plugin_dir_url( $plugin_file ) . $relative );
+		if ( str_starts_with( $updater_dir, $plugin_dir ) ) {
+			return plugin_dir_url( $plugin_file ) . substr( $updater_dir, strlen( $plugin_dir ) );
 		}
 
-		// Fallback: resolve from this file path directly.
 		return trailingslashit( plugin_dir_url( __FILE__ ) );
 	}
 }

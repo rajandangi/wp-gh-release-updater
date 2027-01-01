@@ -32,34 +32,26 @@ class CLI {
 	}
 
 	/**
-  * Register WP-CLI commands.
-  */
- public function register(): bool {
-		if ( ! $this->isCliContext() ) {
-			return false;
-		}
-
+	 * Register WP-CLI commands.
+	 */
+	public function register(): bool {
 		if ( $this->registered ) {
 			return true;
 		}
 
-		$base_command = trim( $this->config->getCliCommand() );
-		if ( '' === $base_command ) {
+		$base_command = $this->config->getCliCommand();
+		if ( ! $this->isCliContext() || '' === $base_command ) {
 			return false;
 		}
 
-		$registered = $this->wpCliCall(
-			'add_command',
-			[$base_command, $this, ['shortdesc' => sprintf( 'GitHub updater commands for %s.', $this->config->getPluginName() )]]
-		);
+		$description      = sprintf( 'GitHub updater commands for %s.', $this->config->getPluginName() );
+		$this->registered = true === $this->wpCli( 'add_command', $base_command, $this, ['shortdesc' => $description] );
 
-		if ( true !== $registered ) {
-			$this->wpCliCall( 'warning', [sprintf( 'Command "%s" could not be registered (possibly already registered).', $base_command )] );
-			return false;
+		if ( ! $this->registered ) {
+			$this->wpCli( 'warning', sprintf( 'Command "%s" could not be registered (possibly already registered).', $base_command ) );
 		}
 
-		$this->registered = true;
-		return true;
+		return $this->registered;
 	}
 
 	/**
@@ -88,55 +80,46 @@ class CLI {
   * @param array $args Positional args.
   * @param array $assoc_args Assoc args.
   */
- public function test_repo( array $args, array $assoc_args ): void {
+	public function test_repo( array $args, array $assoc_args ): void {
 		unset( $args );
+		$this->rejectDryRun( $assoc_args );
 
-		if ( array_key_exists( 'dry', $assoc_args ) ) {
-			$this->wpCliCall( 'error', ['--dry is only supported for the update command.'] );
-		}
-
-		$repository_url = $this->resolveRepositoryUrl( $assoc_args );
-		$access_token   = $this->resolveAccessToken( $assoc_args );
+		$repository_url = trim( $this->getOverride( $assoc_args, 'repository-url' ) ?? (string) $this->config->getOption( 'repository_url', '' ) );
+		$access_token   = trim( $this->getOverride( $assoc_args, 'access-token' ) ?? $this->config->getAccessToken() );
 
 		if ( '' === $repository_url ) {
-			$this->wpCliCall( 'error', ['Repository URL is empty. Save settings first or pass --repository-url.'] );
+			$this->wpCli( 'error', 'Repository URL is empty. Save settings first or pass --repository-url.' );
 		}
 
 		$test_api = new GitHubAPI( $this->config );
 
 		if ( ! $test_api->setRepositoryFromUrl( $repository_url, $access_token ) ) {
-			$this->wpCliCall( 'error', ['Invalid repository URL format. Use owner/repo or https://github.com/owner/repo'] );
+			$this->wpCli( 'error', 'Invalid repository URL format. Use owner/repo or https://github.com/owner/repo' );
 		}
 
 		$test_result = $test_api->testRepositoryAccess();
 
 		if ( is_wp_error( $test_result ) ) {
-			$this->wpCliCall( 'error', [Logger::redact( $test_result->get_error_message() )] );
+			$this->wpCli( 'error', Logger::redact( $test_result->get_error_message() ) );
 		}
 
-		$this->wpCliCall( 'success', ['Repository access successful!'] );
+		$this->wpCli( 'success', 'Repository access successful!' );
+		$this->wpCli( 'log', 'Running full update pipeline validation...' );
 
-		// Run full update pipeline validation (asset + download URL resolution).
-		$this->wpCliCall( 'log', ['Running full update pipeline validation...'] );
-		// Use the same repository/token overrides for pipeline validation,
-		// but do not persist any update state into WP options.
+		// Do not save any update state: the overrides may point at another repository.
 		$readiness = $this->updater->validateUpdateReadiness( $repository_url, $access_token, false );
 
-		$this->wpCliCall( 'log', [sprintf( 'Current version: %s', $readiness['current_version'] )] );
-
-		if ( ! empty( $readiness['latest_version'] ) ) {
-			$this->wpCliCall( 'log', [sprintf( 'Latest version: %s', $readiness['latest_version'] )] );
-		}
+		$this->logVersions( $readiness );
 
 		if ( ! $readiness['success'] ) {
-			$this->wpCliCall( 'error', [Logger::redact( $readiness['message'] )] );
+			$this->wpCli( 'error', Logger::redact( $readiness['message'] ) );
 		}
 
 		if ( ! empty( $readiness['download_url'] ) ) {
-			$this->wpCliCall( 'log', [sprintf( 'Download URL: %s', Logger::redact( $readiness['download_url'] ) )] );
+			$this->wpCli( 'log', 'Download URL: ' . Logger::redact( $readiness['download_url'] ) );
 		}
 
-		$this->wpCliCall( 'success', [Logger::redact( $readiness['message'] )] );
+		$this->wpCli( 'success', Logger::redact( $readiness['message'] ) );
 	}
 
 	/**
@@ -153,29 +136,16 @@ class CLI {
 	 */
 	public function check_updates( array $args, array $assoc_args ): void {
 		unset( $args );
-
-		if ( array_key_exists( 'dry', $assoc_args ) ) {
-			$this->wpCliCall( 'error', ['--dry is only supported for the update command.'] );
-		}
+		$this->rejectDryRun( $assoc_args );
 
 		$result = $this->updater->checkForUpdatesFresh();
 
 		if ( ! $result['success'] ) {
-			$this->wpCliCall( 'error', [Logger::redact( $result['message'] )] );
+			$this->wpCli( 'error', Logger::redact( $result['message'] ) );
 		}
 
-		$this->wpCliCall( 'log', [sprintf( 'Current version: %s', $result['current_version'] )] );
-
-		if ( ! empty( $result['latest_version'] ) ) {
-			$this->wpCliCall( 'log', [sprintf( 'Latest version: %s', $result['latest_version'] )] );
-		}
-
-		if ( $result['update_available'] ) {
-			$this->wpCliCall( 'success', [Logger::redact( $result['message'] )] );
-			return;
-		}
-
-		$this->wpCliCall( 'success', ['No update available. You have the latest version installed.'] );
+		$this->logVersions( $result );
+		$this->wpCli( 'success', $result['update_available'] ? Logger::redact( $result['message'] ) : 'No update available. You have the latest version installed.' );
 	}
 
 	/**
@@ -198,44 +168,41 @@ class CLI {
 	public function update( array $args, array $assoc_args ): void {
 		unset( $args );
 
-		$dry_run = array_key_exists( 'dry', $assoc_args );
-
-		// Always run the full preflight validation first.
+		$dry_run   = array_key_exists( 'dry', $assoc_args );
 		$readiness = $this->updater->validateUpdateReadiness();
 
 		if ( ! $readiness['success'] ) {
-			$this->wpCliCall( 'error', [Logger::redact( $readiness['message'] )] );
+			$this->wpCli( 'error', Logger::redact( $readiness['message'] ) );
 		}
 
 		if ( ! $readiness['update_available'] ) {
-			$this->wpCliCall( 'success', [$dry_run ? 'Dry run: no update available. Plugin is already up to date.' : 'No update available. You have the latest version installed.'] );
+			$this->wpCli( 'success', $dry_run ? 'Dry run: no update available. Plugin is already up to date.' : 'No update available. You have the latest version installed.' );
 			return;
 		}
 
-		// In dry-run mode, report the validated result and stop.
 		if ( $dry_run ) {
-			$this->wpCliCall( 'log', [sprintf( 'Current version: %s', $readiness['current_version'] )] );
-			$this->wpCliCall( 'log', [sprintf( 'Latest version: %s', $readiness['latest_version'] )] );
-			$this->wpCliCall( 'log', [sprintf( 'Download URL: %s', Logger::redact( $readiness['download_url'] ) )] );
-			$this->wpCliCall( 'success', ['Dry run completed. Update pipeline validated successfully.'] );
+			$this->logVersions( $readiness );
+			$this->wpCli( 'log', 'Download URL: ' . Logger::redact( $readiness['download_url'] ) );
+			$this->wpCli( 'success', 'Dry run completed. Update pipeline validated successfully.' );
 			return;
 		}
-
-		// Proceed with the actual update.
-		$plugin_basename = $this->config->getPluginBasename();
-		$command         = 'plugin update ' . escapeshellarg( $plugin_basename );
 
 		// Run the WordPress plugin updater in a separate WP-CLI process.
 		// Updating the plugin that owns the current command inside the same
 		// PHP process can leave the parent command holding stale loaded code
 		// and updater state after the files have been replaced.
-		$command_result = $this->wpCliCall(
+		$command_result = $this->wpCli(
 			'runcommand',
-			[$command, ['return'     => 'all', 'launch'     => true, 'exit_error' => false]]
+			'plugin update ' . escapeshellarg( $this->config->getPluginBasename() ),
+			[
+				'return'     => 'all',
+				'launch'     => true,
+				'exit_error' => false,
+			]
 		);
 
 		if ( ! is_object( $command_result ) ) {
-			$this->wpCliCall( 'error', ['Plugin update command failed.'] );
+			$this->wpCli( 'error', 'Plugin update command failed.' );
 			return;
 		}
 
@@ -243,14 +210,15 @@ class CLI {
 		$stderr = trim( (string) $command_result->stderr );
 
 		if ( 0 !== (int) $command_result->return_code ) {
-			$this->wpCliCall( 'error', [Logger::redact( '' !== $stderr ? $stderr : ( '' !== $stdout ? $stdout : 'Plugin update command failed.' ) )] );
+			$output = '' !== $stderr ? $stderr : $stdout;
+			$this->wpCli( 'error', '' !== $output ? Logger::redact( $output ) : 'Plugin update command failed.' );
 		}
 
 		if ( '' !== $stdout ) {
-			$this->wpCliCall( 'log', [Logger::redact( $stdout )] );
+			$this->wpCli( 'log', Logger::redact( $stdout ) );
 		}
 
-		$this->wpCliCall( 'success', ['Plugin update completed.'] );
+		$this->wpCli( 'success', 'Plugin update completed.' );
 	}
 
 	/**
@@ -280,76 +248,78 @@ class CLI {
 		$encrypted_token = trim( (string) $this->config->getOption( 'access_token', '' ) );
 
 		if ( '' === $encrypted_token ) {
-			$this->wpCliCall( 'error', ['No access token is currently stored.'] );
+			$this->wpCli( 'error', 'No access token is currently stored.' );
 		}
 
 		$decrypted_token = $this->config->decrypt( $encrypted_token );
 
 		if ( '' === $decrypted_token ) {
-			$this->wpCliCall( 'error', ['Stored access token could not be decrypted. It may be corrupted or encrypted with different salts.'] );
+			$this->wpCli( 'error', 'Stored access token could not be decrypted. It may be corrupted or encrypted with different salts.' );
 		}
 
 		if ( array_key_exists( 'raw', $assoc_args ) ) {
-			$this->wpCliCall( 'line', [$decrypted_token] );
+			$this->wpCli( 'line', $decrypted_token );
 			return;
 		}
 
-		$this->wpCliCall( 'warning', ['Use --raw to print the plaintext token.'] );
-		$this->wpCliCall( 'log', [sprintf( 'Token decrypted: %d chars', strlen( $decrypted_token ) )] );
-		$this->wpCliCall( 'success', ['Access token decrypted.'] );
+		$this->wpCli( 'warning', 'Use --raw to print the plaintext token.' );
+		$this->wpCli( 'log', sprintf( 'Token decrypted: %d chars', strlen( $decrypted_token ) ) );
+		$this->wpCli( 'success', 'Access token decrypted.' );
 	}
 
 	/**
-  * Resolve repository URL from CLI arguments or stored config.
-  *
-  * @param array $assoc_args Assoc CLI args.
-  */
- private function resolveRepositoryUrl( array $assoc_args ): string {
-		$repository_url = $this->config->getOption( 'repository_url', '' );
-
-		if ( isset( $assoc_args['repository-url'] ) ) {
-			$repository_url = sanitize_text_field( (string) $assoc_args['repository-url'] );
+	 * Stop if --dry was passed to a command that changes nothing anyway.
+	 *
+	 * @param array $assoc_args Assoc CLI args.
+	 */
+	private function rejectDryRun( array $assoc_args ): void {
+		if ( array_key_exists( 'dry', $assoc_args ) ) {
+			$this->wpCli( 'error', '--dry is only supported for the update command.' );
 		}
-
-		return trim( (string) $repository_url );
 	}
 
 	/**
-  * Resolve access token from CLI arguments or stored config.
-  *
-  * @param array $assoc_args Assoc CLI args.
-  */
-	private function resolveAccessToken( array $assoc_args ): string {
-		$access_token = $this->config->getAccessToken();
+	 * Get a sanitized CLI option, or null when it was not passed.
+	 *
+	 * @param array  $assoc_args Assoc CLI args.
+	 * @param string $name Option name.
+	 */
+	private function getOverride( array $assoc_args, string $name ): ?string {
+		return isset( $assoc_args[ $name ] ) ? sanitize_text_field( (string) $assoc_args[ $name ] ) : null;
+	}
 
-		if ( isset( $assoc_args['access-token'] ) ) {
-			$access_token = sanitize_text_field( (string) $assoc_args['access-token'] );
+	/**
+	 * Print the current version, and the latest one when known.
+	 *
+	 * @param array $result Update check result.
+	 */
+	private function logVersions( array $result ): void {
+		$this->wpCli( 'log', 'Current version: ' . $result['current_version'] );
+
+		if ( ! empty( $result['latest_version'] ) ) {
+			$this->wpCli( 'log', 'Latest version: ' . $result['latest_version'] );
 		}
-
-		return trim( (string) $access_token );
 	}
 
 	/**
-	 * Call WP-CLI static methods safely.
+	 * Call a WP_CLI method.
+	 *
+	 * The class name is a string so PHP-Scoper leaves it alone in consumer builds.
 	 *
 	 * @param string $method WP-CLI method name.
-	 * @param array  $arguments Method arguments.
+	 * @param mixed  ...$arguments Method arguments.
 	 * @return mixed
 	 */
-	private function wpCliCall( string $method, array $arguments = [] ) {
+	private function wpCli( string $method, ...$arguments ) {
 		$cli_class = '\\WP_CLI';
-
-		if ( ! class_exists( $cli_class ) ) {
-			return null;
-		}
 
 		return $cli_class::$method( ...$arguments );
 	}
 
 	/**
-  * Check whether execution context is WP-CLI.
-  */
- private function isCliContext(): bool {
+	 * Check whether execution context is WP-CLI.
+	 */
+	private function isCliContext(): bool {
 		return defined( 'WP_CLI' ) && (bool) constant( 'WP_CLI' ) && class_exists( '\\WP_CLI' );
 	}
 }

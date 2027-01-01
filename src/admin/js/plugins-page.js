@@ -1,18 +1,17 @@
 /**
- * Quick update check functionality for WordPress plugins page
- * Pure vanilla JavaScript - no jQuery dependency
+ * "Check for Updates" link on the WordPress plugins page
  *
- * @package RajanDangi\WP_GH_Release_Updater
+ * Reads everything from the clicked link, and marks the event as handled, so
+ * several plugins can load their own copy of this script.
  */
 
 (() => {
 	document.addEventListener('click', (event) => {
-		if (event.__wpGhUpdaterHandled === true) {
+		if (event.__wpGhUpdaterHandled === true || !(event.target instanceof Element)) {
 			return;
 		}
 
-		const target = event.target instanceof Element ? event.target : null;
-		const link = target?.closest('[data-wp-gh-release-updater-check]');
+		const link = event.target.closest('[data-wp-gh-release-updater-check]');
 
 		if (!link) {
 			return;
@@ -20,14 +19,11 @@
 
 		event.__wpGhUpdaterHandled = true;
 		event.preventDefault();
-		handleCheckUpdates(link);
+		checkForUpdates(link);
 	});
 
-	function handleCheckUpdates(link) {
-		const action = link.getAttribute('data-action');
-		const ajaxUrl = link.getAttribute('data-ajax-url');
-		const plugin = link.getAttribute('data-plugin');
-		const nonce = link.getAttribute('data-nonce');
+	function checkForUpdates(link) {
+		const { action, ajaxUrl, plugin, nonce } = link.dataset;
 		const originalText = link.textContent;
 
 		if (!action || !ajaxUrl || !plugin || !nonce) {
@@ -35,77 +31,53 @@
 			return;
 		}
 
-		// Show loading state
+		function showResult(text, color, resetDelay) {
+			link.textContent = text;
+			link.style.color = color;
+
+			if (resetDelay) {
+				setTimeout(() => {
+					link.textContent = originalText;
+					link.style.color = '';
+					link.style.opacity = '';
+					link.style.pointerEvents = '';
+				}, resetDelay);
+			}
+		}
+
 		link.textContent = 'Checking...';
 		link.style.opacity = '0.6';
 		link.style.pointerEvents = 'none';
 
-		// Prepare form data
-		const formData = new FormData();
-		formData.append('action', action);
-		formData.append('plugin', plugin);
-		formData.append('nonce', nonce);
+		const body = new FormData();
+		body.append('action', action);
+		body.append('plugin', plugin);
+		body.append('nonce', nonce);
 
-		// Make AJAX request
-		fetch(ajaxUrl, {
-			method: 'POST',
-			credentials: 'same-origin',
-			body: formData,
-		})
+		fetch(ajaxUrl, { method: 'POST', credentials: 'same-origin', body })
 			.then((response) => {
 				if (!response.ok) {
 					throw new Error('Network response was not ok');
 				}
-				const contentType = response.headers.get('content-type');
-				if (!contentType?.includes('application/json')) {
+				if (!response.headers.get('content-type')?.includes('application/json')) {
 					throw new Error('Server returned non-JSON response');
 				}
 				return response.json();
 			})
-			.then((data) => {
-				if (data.success) {
-					// Show success message
-					link.textContent = `✓ ${data.data.message}`;
-					link.style.color = '#46b450';
-
-					// If update available, reload page to show update button
-					if (data.data.update_available) {
-						setTimeout(() => {
-							window.location.reload();
-						}, 1000);
-					} else {
-						// Restore original text after 3 seconds
-						setTimeout(() => {
-							resetLink(link, originalText);
-						}, 3000);
-					}
+			.then(({ success, data }) => {
+				if (!success) {
+					showResult('Check Failed', '#dc3232', 5000);
+				} else if (data.update_available) {
+					// Reload to show WordPress' own update button.
+					showResult(`✓ ${data.message}`, '#46b450');
+					setTimeout(() => window.location.reload(), 1000);
 				} else {
-					// Show error message
-					link.textContent = `Check Failed`;
-					link.style.color = '#dc3232';
-
-					// Restore original text after 5 seconds
-					setTimeout(() => {
-						resetLink(link, originalText);
-					}, 5000);
+					showResult(`✓ ${data.message}`, '#46b450', 3000);
 				}
 			})
 			.catch((error) => {
 				console.error('AJAX error:', error);
-				link.textContent = `Check Failed`;
-				link.style.color = '#dc3232';
-
-				// Restore original text after 5 seconds
-				setTimeout(() => {
-					resetLink(link, originalText);
-				}, 5000);
+				showResult('Check Failed', '#dc3232', 5000);
 			});
-	}
-
-	function resetLink(link, originalText) {
-		link.textContent = originalText;
-		link.style.color = '';
-		link.style.opacity = '';
-		link.style.pointerEvents = '';
 	}
 })();

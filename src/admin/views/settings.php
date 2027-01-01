@@ -26,28 +26,18 @@ if ( ! defined( 'ABSPATH' ) ) {
 			<h2 class="title">GitHub Authentication</h2>
 
 			<form method="post" action="options.php" id="wp-github-updater-settings-form">
-				<?php
-				settings_fields( $this->config->getSettingsGroup() );
-				?>
+				<?php settings_fields( $this->config->getSettingsGroup() ); ?>
 
 				<p><?php $this->settingsSectionCallback(); ?></p>
 
 				<table class="form-table">
 					<tr>
-						<th scope="row">
-							<label for="repository_url">Repository URL</label>
-						</th>
-						<td>
-							<?php $this->repositoryUrlFieldCallback(); ?>
-						</td>
+						<th scope="row"><label for="repository_url">Repository URL</label></th>
+						<td><?php $this->repositoryUrlFieldCallback(); ?></td>
 					</tr>
 					<tr>
-						<th scope="row">
-							<label for="access_token">Access Token</label>
-						</th>
-						<td>
-							<?php $this->accessTokenFieldCallback(); ?>
-						</td>
+						<th scope="row"><label for="access_token">Access Token</label></th>
+						<td><?php $this->accessTokenFieldCallback(); ?></td>
 					</tr>
 				</table>
 

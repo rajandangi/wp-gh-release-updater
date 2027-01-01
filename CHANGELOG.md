@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Reduced the package source by about 30% by removing unused CSS, unused settings registrations, and duplicated code. Public methods, stored data, and output are unchanged, except that the settings page script no longer receives unused strings.
+
 ### Fixed
 - A failed update no longer blocks retries with "update in progress" for up to 5 minutes. The update lock is now released when the request ends, after WordPress' own rollback.
 - A failed "Update now" or `wp <slug> update` no longer makes the update offer disappear. Saved release data is cleared only when the installed version actually changed.
