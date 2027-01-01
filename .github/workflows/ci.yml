@@ -119,7 +119,7 @@ jobs:
 
     strategy:
       matrix:
-        php-version: ['8.3']
+        php-version: ['8.3', '8.5']
 
     steps:
       - name: Checkout code
@@ -137,7 +137,6 @@ jobs:
 
       - name: Run PHPUnit tests
         run: composer test
-        continue-on-error: true
 
   summary:
     name: Quality Check Summary

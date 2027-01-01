@@ -190,7 +190,6 @@ class AdminMenuTest extends TestCase {
 	 */
 	private function settingsHook( Admin $admin ): ?string {
 		$property = new ReflectionProperty( Admin::class, 'settings_hook' );
-		$property->setAccessible( true );
 
 		return $property->getValue( $admin );
 	}
