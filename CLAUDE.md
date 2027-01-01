@@ -147,7 +147,7 @@ WordPress 6.9+ is required so the package inherits `WP_Upgrader::install_package
 
 Composer scripts (defined in `composer.json`):
 
-- `composer test` — PHPUnit 12 (bootstrap: `tests/bootstrap.php`, suite scans `tests/`). Tests use PHP attributes (`#[Test]`, `#[DataProvider]`), not docblock annotations.
+- `composer test` — PHPUnit 13 on PHP 8.4+, PHPUnit 12 on PHP 8.3 (bootstrap: `tests/bootstrap.php`, suite scans `tests/`). Tests use PHP attributes (`#[Test]`, `#[DataProvider]`), not docblock annotations.
 - `composer phpcs` / `composer phpcbf` — WPCS via `phpcs.xml` (PHP 8.3, scans `src/`)
 - `composer phpstan` — level 6 against `src/`, uses `vendor/php-stubs/wordpress-stubs`
 - `composer rector` (dry run) / `composer rector-fix` — `rector.php`, targets PHP 8.3, skips `src/admin/views/`
