@@ -10,56 +10,18 @@ declare(strict_types=1);
 namespace WPGitHubReleaseUpdater\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
-use PHPUnit\Framework\TestCase;
-use WPGitHubReleaseUpdater\Config;
 use WPGitHubReleaseUpdater\GitHubUpdaterManager;
 
 /**
  * Tests that lifecycle hooks do not duplicate WordPress-owned work.
  */
-class GitHubUpdaterManagerLifecycleTest extends TestCase {
+class GitHubUpdaterManagerLifecycleTest extends UpdaterTestCase {
 
-	private string $plugin_dir;
-	private string $plugin_file;
 	private GitHubUpdaterManager $manager;
 
 	protected function setUp(): void {
 		parent::setUp();
-
-		$this->resetWordPressStubState();
-
-		$this->plugin_dir  = sys_get_temp_dir() . '/wp-gh-updater-lifecycle-' . uniqid( '', true );
-		$this->plugin_file = $this->plugin_dir . '/lifecycle-test-plugin.php';
-
-		mkdir( $this->plugin_dir );
-		file_put_contents(
-			$this->plugin_file,
-			"<?php\n/*\nPlugin Name: Lifecycle Test Plugin\nVersion: 1.0.0\n*/\n"
-		);
-
-		$this->manager = new GitHubUpdaterManager(
-			[
-				'plugin_file' => $this->plugin_file,
-				'menu_title'  => 'Lifecycle Test Updater',
-				'page_title'  => 'Lifecycle Test Settings',
-				'cli_command' => 'lifecycle-test',
-			]
-		);
-	}
-
-	protected function tearDown(): void {
-		Config::clearAllInstances();
-		$this->resetWordPressStubState();
-
-		if ( is_file( $this->plugin_file ) ) {
-			unlink( $this->plugin_file );
-		}
-
-		if ( is_dir( $this->plugin_dir ) ) {
-			rmdir( $this->plugin_dir );
-		}
-
-		parent::tearDown();
+		$this->manager = new GitHubUpdaterManager( $this->pluginOptions() );
 	}
 
 	/**
@@ -92,16 +54,5 @@ class GitHubUpdaterManagerLifecycleTest extends TestCase {
 
 		$this->assertSame( 0, $GLOBALS['wp_gh_updater_test_wp_upload_dir_count'] );
 		$this->assertSame( 0, $GLOBALS['wp_gh_updater_test_wp_delete_file_count'] );
-	}
-
-	private function resetWordPressStubState(): void {
-		$GLOBALS['wp_gh_updater_test_options']                   = [];
-		$GLOBALS['wp_gh_updater_test_option_autoload']           = [];
-		$GLOBALS['wp_gh_updater_test_actions']                   = [];
-		$GLOBALS['wp_gh_updater_test_flush_rewrite_rules_count'] = 0;
-		$GLOBALS['wp_gh_updater_test_wp_upload_dir_count']       = 0;
-		$GLOBALS['wp_gh_updater_test_wp_delete_file_count']      = 0;
-
-		Config::clearAllInstances();
 	}
 }

@@ -30,36 +30,23 @@ class Admin {
 	 * @param GitHubAPI $github_api GitHub API instance.
 	 * @param Updater   $updater Updater instance.
 	 */
-	public function __construct( /**
-  * Config instance
-  */
- private $config, /**
-  * GitHub API instance
-  */
- private $github_api, /**
-  * Updater instance
-  */
- private $updater ) {
-		$this->initHooks();
-	}
-
-	/**
-	 * Initialize WordPress hooks
-	 */
-	private function initHooks(): void {
+	public function __construct( private $config, private $github_api, private $updater ) {
 		add_action( 'admin_menu', $this->addAdminMenu(...) );
 		add_action( 'admin_init', $this->registerSettings(...) );
 		add_action( 'admin_enqueue_scripts', $this->enqueueScripts(...) );
 		add_action( 'admin_notices', $this->showAdminNotices(...) );
 
-		// Plugin action links on plugins page
-		$plugin_basename = $this->config->getPluginBasename();
+		$plugin_basename = $config->getPluginBasename();
 		add_filter( 'plugin_action_links_' . $plugin_basename, $this->addPluginActionLinks(...) );
 		add_filter( 'network_admin_plugin_action_links_' . $plugin_basename, $this->addPluginActionLinks(...) );
 
-		// AJAX handlers
-		add_action( 'wp_ajax_' . $this->config->getPluginSlug() . '_check_updates_quick', $this->ajaxQuickCheckForUpdates(...) );
-		add_action( 'wp_ajax_' . $this->config->getAjaxTestRepoAction(), $this->ajaxTestRepository(...) );
+		add_action( 'wp_ajax_' . $this->getQuickCheckAction(), $this->ajaxQuickCheckForUpdates(...) );
+		add_action( 'wp_ajax_' . $config->getAjaxTestRepoAction(), $this->ajaxTestRepository(...) );
+	}
+
+	/** Get the action, also used as nonce name, of the plugins page update check. */
+	private function getQuickCheckAction(): string {
+		return $this->config->getPluginSlug() . '_check_updates_quick';
 	}
 
 	/**
@@ -67,25 +54,15 @@ class Admin {
 	 */
 	public function addAdminMenu(): void {
 		$menu_parent = $this->config->getMenuParent();
+		$page        = [
+			$this->config->getPageTitle(),
+			$this->config->getMenuTitle(),
+			$this->config->getCapability(),
+			$this->config->getSettingsPageSlug(),
+			$this->displaySettingsPage(...),
+		];
 
-		if ( 'tools.php' === $menu_parent ) {
-			$settings_hook = add_management_page(
-				$this->config->getPageTitle(),
-				$this->config->getMenuTitle(),
-				$this->config->getCapability(),
-				$this->config->getSettingsPageSlug(),
-				$this->displaySettingsPage(...)
-			);
-		} else {
-			$settings_hook = add_submenu_page(
-				$menu_parent,
-				$this->config->getPageTitle(),
-				$this->config->getMenuTitle(),
-				$this->config->getCapability(),
-				$this->config->getSettingsPageSlug(),
-				$this->displaySettingsPage(...)
-			);
-		}
+		$settings_hook = 'tools.php' === $menu_parent ? add_management_page( ...$page ) : add_submenu_page( $menu_parent, ...$page );
 
 		$this->settings_hook = is_string( $settings_hook ) ? $settings_hook : null;
 	}
@@ -94,43 +71,22 @@ class Admin {
 	 * Register plugin settings
 	 */
 	public function registerSettings(): void {
-		register_setting(
-			$this->config->getSettingsGroup(),
-			$this->config->getOptionName( 'repository_url' ),
-			['type'              => 'string', 'sanitize_callback' => $this->sanitizeRepositoryUrl(...), 'default'           => '']
-		);
+		$sanitizers = [
+			'repository_url' => $this->sanitizeRepositoryUrl(...),
+			'access_token'   => $this->sanitizeAccessToken(...),
+		];
 
-		register_setting(
-			$this->config->getSettingsGroup(),
-			$this->config->getOptionName( 'access_token' ),
-			['type'              => 'string', 'sanitize_callback' => $this->sanitizeAccessToken(...), 'default'           => '']
-		);
-
-		// Add settings sections
-		add_settings_section(
-			$this->config->getSettingsSection(),
-			'Repository Configuration',
-			$this->settingsSectionCallback(...),
-			$this->config->getSettingsPageSlug()
-		);
-
-		// Repository URL field
-		add_settings_field(
-			'repository_url',
-			'Repository URL',
-			$this->repositoryUrlFieldCallback(...),
-			$this->config->getSettingsPageSlug(),
-			$this->config->getSettingsSection()
-		);
-
-		// Access token field
-		add_settings_field(
-			'access_token',
-			'Access Token',
-			$this->accessTokenFieldCallback(...),
-			$this->config->getSettingsPageSlug(),
-			$this->config->getSettingsSection()
-		);
+		foreach ( $sanitizers as $option => $sanitizer ) {
+			register_setting(
+				$this->config->getSettingsGroup(),
+				$this->config->getOptionName( $option ),
+				[
+					'type'              => 'string',
+					'sanitize_callback' => $sanitizer,
+					'default'           => '',
+				]
+			);
+		}
 	}
 
 	/**
@@ -139,49 +95,31 @@ class Admin {
 	 * @param string $hook Current admin page hook
 	 */
 	public function enqueueScripts( $hook ): void {
-		// Enqueue plugins page script (for "Check for Updates" link)
+		$assets_url = $this->config->getUpdaterUrl() . 'admin/';
+		$version    = $this->config->getPluginVersion();
+
 		if ( 'plugins.php' === $hook ) {
-			$script_handle = $this->config->getPluginSlug() . '-plugins-page';
-			wp_enqueue_script(
-				$script_handle,
-				$this->config->getUpdaterUrl() . 'admin/js/plugins-page.js',
-				[],
-				$this->config->getPluginVersion(),
-				true
-			);
+			wp_enqueue_script( $this->config->getPluginSlug() . '-plugins-page', $assets_url . 'js/plugins-page.js', [], $version, true );
 			return;
 		}
 
-		// Enqueue settings page scripts
 		if ( null === $this->settings_hook || $hook !== $this->settings_hook ) {
 			return;
 		}
 
-		wp_enqueue_style(
-			$this->config->getStyleHandle(),
-			$this->config->getUpdaterUrl() . 'admin/css/admin.css',
-			[],
-			$this->config->getPluginVersion()
-		);
+		wp_enqueue_style( $this->config->getStyleHandle(), $assets_url . 'css/admin.css', [], $version );
+		wp_enqueue_script( $this->config->getScriptHandle(), $assets_url . 'js/admin.js', [], $version, true );
 
-		$script_handle = $this->config->getScriptHandle();
-		$script_url    = $this->config->getUpdaterUrl() . 'admin/js/admin.js';
-
-		wp_enqueue_script(
-			$script_handle,
-			$script_url,
-			[],
-			$this->config->getPluginVersion(),
-			true
-		);
-
-		// Localize script for AJAX
-		// Use plugin-specific variable name to avoid conflicts when multiple plugins use this updater
-		$js_var_name = str_replace( '-', '_', $this->config->getPluginSlug() ) . '_GitHubUpdater';
+		// The variable name is per plugin, so several plugins can use this updater.
 		wp_localize_script(
 			$this->config->getScriptHandle(),
-			$js_var_name,
-			['ajaxUrl'    => admin_url( 'admin-ajax.php' ), 'nonce'      => wp_create_nonce( $this->config->getNonceName() ), 'actions'    => ['testRepo' => $this->config->getAjaxTestRepoAction()], 'strings'    => ['checking'       => 'Checking for updates...', 'updating'       => 'Updating plugin...', 'testing'        => 'Testing repository access...', 'error'          => 'An error occurred. Please try again.', 'confirm_update' => 'Are you sure you want to update the plugin? This action cannot be undone.', 'success'        => 'Operation completed successfully.'], 'pluginSlug' => $this->config->getPluginSlug(), 'varName'    => $js_var_name]
+			str_replace( '-', '_', $this->config->getPluginSlug() ) . '_GitHubUpdater',
+			[
+				'ajaxUrl' => admin_url( 'admin-ajax.php' ),
+				'nonce'   => wp_create_nonce( $this->config->getNonceName() ),
+				'actions' => ['testRepo' => $this->config->getAjaxTestRepoAction()],
+				'strings' => ['error' => 'An error occurred. Please try again.'],
+			]
 		);
 	}
 
@@ -216,10 +154,8 @@ class Admin {
 	 * Access Token field callback
 	 */
 	public function accessTokenFieldCallback(): void {
-		// Don't display the encrypted token value for security
-		// Show masked value if token exists
-		$has_token = ! empty( $this->config->getOption( 'access_token', '' ) );
-		$value     = $has_token ? '****************************************' : '';
+		// Show a mask instead of the stored token.
+		$value = empty( $this->config->getOption( 'access_token', '' ) ) ? '' : str_repeat( '*', 40 );
 
 		echo '<input type="password" id="access_token" name="' . esc_attr( $this->config->getOptionName( 'access_token' ) ) . '" value="' . esc_attr( $value ) . '" class="regular-text" placeholder="ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" autocomplete="off" />';
 		echo '<p class="description"><strong>Required for private repositories.</strong> GitHub Personal Access Token with <code>repo</code> scope. <strong>Highly recommended for public repositories</strong> to avoid API rate limits (60 requests/hour without token, 5000 with token).</p>';
@@ -234,9 +170,7 @@ class Admin {
 	public function sanitizeRepositoryUrl( $url ) {
 		$sanitized_url = sanitize_text_field( $url );
 
-		// Clear cache when repository URL changes
-		$old_url = $this->config->getOption( 'repository_url', '' );
-		if ( $old_url !== $sanitized_url ) {
+		if ( $this->config->getOption( 'repository_url', '' ) !== $sanitized_url ) {
 			$this->github_api->clearCache();
 		}
 
@@ -250,117 +184,91 @@ class Admin {
 	 * @return string Encrypted token
 	 */
 	public function sanitizeAccessToken( $token ) {
-		$token = is_string( $token ) ? trim( $token ) : '';
+		$token    = is_string( $token ) ? trim( $token ) : '';
+		$existing = (string) $this->config->getOption( 'access_token', '' );
 
-		// If token is masked (all asterisks), keep the existing encrypted token.
-		if ( preg_match( '/^\*+$/', $token ) ) {
-			return $this->config->getOption( 'access_token', '' );
+		// The field shows a mask when a token is saved; submitting it changes nothing.
+		if ( $this->isMasked( $token ) ) {
+			return $existing;
 		}
 
-		// If empty, delete the token.
-		if ( '' === $token || '0' === $token ) {
-			return '';
-		}
-
-		$existing_encrypted = (string) $this->config->getOption( 'access_token', '' );
-
-		// If an already-encrypted value is submitted again, keep it as-is.
-		if ( '' !== $existing_encrypted && hash_equals( $existing_encrypted, $token ) ) {
-			return $existing_encrypted;
-		}
-
-		// Prevent accidental double-encryption when an encrypted value is posted.
-		if ( '' !== $this->config->decrypt( $token ) ) {
+		// WordPress can run this on an already encrypted value; do not encrypt it twice.
+		if ( '' !== $token && ( hash_equals( $existing, $token ) || '' !== $this->config->decrypt( $token ) ) ) {
 			return $token;
 		}
 
-		// Sanitize then encrypt the new token.
-		$sanitized_token = sanitize_text_field( $token );
+		return $this->config->encrypt( sanitize_text_field( $token ) );
+	}
 
-		if ( '' === $sanitized_token || '0' === $sanitized_token ) {
-			return '';
-		}
-
-		// Return the encrypted token directly.
-		// WordPress will save this via update_option.
-		return $this->config->encrypt( $sanitized_token );
+	/**
+	 * Check whether a submitted token is the mask shown for a saved one
+	 *
+	 * @param string $token Submitted token
+	 */
+	private function isMasked( string $token ): bool {
+		return 1 === preg_match( '/^\*+$/', $token );
 	}
 
 	/**
 	 * AJAX handler for testing repository access
 	 */
 	public function ajaxTestRepository(): void {
-		// Verify nonce and permissions
-		$nonce = isset( $_POST['nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['nonce'] ) ) : '';
-		if ( ! wp_verify_nonce( $nonce, $this->config->getNonceName() ) || ! current_user_can( $this->config->getCapability() ) ) {
-			Logger::log(
-				$this->config,
-				'WARN',
-				'Admin',
+		$nonce      = isset( $_POST['nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['nonce'] ) ) : '';
+		$has_access = current_user_can( $this->config->getCapability() );
+
+		if ( ! wp_verify_nonce( $nonce, $this->config->getNonceName() ) || ! $has_access ) {
+			$this->logWarning(
 				'AJAX test-repository request failed security checks.',
-				['user_id'    => get_current_user_id(), 'has_nonce'  => '' !== $nonce ? 'yes' : 'no', 'has_access' => current_user_can( $this->config->getCapability() ) ? 'yes' : 'no']
+				[
+					'user_id'    => get_current_user_id(),
+					'has_nonce'  => '' !== $nonce ? 'yes' : 'no',
+					'has_access' => $has_access ? 'yes' : 'no',
+				]
 			);
 
 			wp_die( 'Security check failed' );
 		}
 
-		// Get posted settings
 		$repository_url = isset( $_POST['repository_url'] ) ? sanitize_text_field( wp_unslash( $_POST['repository_url'] ) ) : '';
 		$access_token   = isset( $_POST['access_token'] ) ? sanitize_text_field( wp_unslash( $_POST['access_token'] ) ) : '';
 
-		// If token is masked, get the existing decrypted one
-		if ( preg_match( '/^\*+$/', $access_token ) ) {
+		if ( $this->isMasked( $access_token ) ) {
 			$access_token = $this->config->getAccessToken();
 		}
 
-		// Test with the provided settings
+		// Test the submitted settings, which may not be saved yet.
 		$test_api = new GitHubAPI( $this->config );
+		$result   = [
+			'success' => false,
+			'message' => 'Invalid repository URL format.',
+		];
 
-		if ( ! $test_api->setRepositoryFromUrl( $repository_url, $access_token ) ) {
-			wp_send_json(
-				['success' => false, 'message' => 'Invalid repository URL format.']
-			);
-			return;
+		if ( $test_api->setRepositoryFromUrl( $repository_url, $access_token ) ) {
+			$access = $test_api->testRepositoryAccess();
+			$result = [
+				'success' => ! is_wp_error( $access ),
+				'message' => is_wp_error( $access ) ? Logger::redact( $access->get_error_message() ) : 'Repository access successful!',
+			];
 		}
 
-		$test_result = $test_api->testRepositoryAccess();
-
-		if ( is_wp_error( $test_result ) ) {
-			wp_send_json(
-				['success' => false, 'message' => Logger::redact( $test_result->get_error_message() )]
-			);
-		} else {
-			wp_send_json(
-				['success' => true, 'message' => 'Repository access successful!']
-			);
-		}
+		wp_send_json( $result );
 	}
 
 	/**
 	 * Show admin notices
 	 */
 	public function showAdminNotices(): void {
-		$screen = get_current_screen();
-
-		if ( null === $this->settings_hook || null === $screen || $screen->id !== $this->settings_hook ) {
+		if ( null === $this->settings_hook || get_current_screen()?->id !== $this->settings_hook ) {
 			return;
 		}
 
-		// Show configuration reminder
-		$repository_url = $this->config->getOption( 'repository_url', '' );
-
-		if ( empty( $repository_url ) ) {
-			echo '<div class="notice notice-warning"><p>';
-			echo '<strong>' . esc_html( $this->config->getPluginName() ) . ':</strong> Please configure your repository URL to enable updates.';
-			echo '</p></div>';
+		if ( empty( $this->config->getOption( 'repository_url', '' ) ) ) {
+			echo '<div class="notice notice-warning"><p><strong>' . esc_html( $this->config->getPluginName() ) . ':</strong> Please configure your repository URL to enable updates.</p></div>';
 		}
 
-		// Show settings saved notice.
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- GET parameter from settings page redirect.
 		if ( isset( $_GET['settings-updated'] ) && 'true' === $_GET['settings-updated'] ) {
-			echo '<div class="notice notice-success is-dismissible"><p>';
-			echo 'Settings saved successfully.';
-			echo '</p></div>';
+			echo '<div class="notice notice-success is-dismissible"><p>Settings saved successfully.</p></div>';
 		}
 	}
 
@@ -371,7 +279,7 @@ class Admin {
 	 * @return array Modified links
 	 */
 	public function addPluginActionLinks( $links ): array {
-		$action = $this->config->getPluginSlug() . '_check_updates_quick';
+		$action = $this->getQuickCheckAction();
 
 		$check_updates_link = sprintf(
 			'<a href="#" data-wp-gh-release-updater-check="1" data-plugin="%s" data-action="%s" data-nonce="%s" data-ajax-url="%s">%s</a>',
@@ -387,42 +295,39 @@ class Admin {
 	}
 
 	/**
-  * Handle quick update check from plugins page (AJAX)
-  */
+	 * Handle quick update check from plugins page (AJAX)
+	 */
 	public function ajaxQuickCheckForUpdates(): void {
-		// Verify nonce
-		check_ajax_referer( $this->config->getPluginSlug() . '_check_updates_quick', 'nonce' );
+		check_ajax_referer( $this->getQuickCheckAction(), 'nonce' );
 
-		// Check permissions
 		if ( ! current_user_can( 'update_plugins' ) ) {
-			Logger::log(
-				$this->config,
-				'WARN',
-				'Admin',
-				'AJAX quick-check denied due to insufficient permissions.',
-				['user_id' => get_current_user_id()]
-			);
-
+			$this->logWarning( 'AJAX quick-check denied due to insufficient permissions.', ['user_id' => get_current_user_id()] );
 			wp_send_json_error( ['message' => 'Insufficient permissions.'] );
 		}
 
-		// Perform update check using shared workflow
 		$result = $this->updater->checkForUpdatesFresh();
 
-		if ( $result['success'] ) {
-			wp_send_json_success(
-				['message'          => $result['message'], 'update_available' => $result['update_available'], 'latest_version'   => $result['latest_version']]
-			);
-		} else {
-			Logger::log(
-				$this->config,
-				'WARN',
-				'Admin',
-				'AJAX quick-check returned updater failure.',
-				['message' => $result['message']]
-			);
-
+		if ( ! $result['success'] ) {
+			$this->logWarning( 'AJAX quick-check returned updater failure.', ['message' => $result['message']] );
 			wp_send_json_error( ['message' => Logger::redact( $result['message'] )] );
 		}
+
+		wp_send_json_success(
+			[
+				'message'          => $result['message'],
+				'update_available' => $result['update_available'],
+				'latest_version'   => $result['latest_version'],
+			]
+		);
+	}
+
+	/**
+	 * Log an admin warning
+	 *
+	 * @param string $message Main message
+	 * @param array  $context Key/value context
+	 */
+	private function logWarning( string $message, array $context ): void {
+		Logger::log( $this->config, 'WARN', 'Admin', $message, $context );
 	}
 }

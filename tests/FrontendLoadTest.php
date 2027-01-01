@@ -10,10 +10,8 @@ declare(strict_types=1);
 namespace WPGitHubReleaseUpdater\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
-use PHPUnit\Framework\TestCase;
 use WPGitHubReleaseUpdater\Admin;
 use WPGitHubReleaseUpdater\CLI;
-use WPGitHubReleaseUpdater\Config;
 use WPGitHubReleaseUpdater\GitHubAPI;
 use WPGitHubReleaseUpdater\GitHubUpdaterManager;
 use WPGitHubReleaseUpdater\Updater;
@@ -21,56 +19,9 @@ use WPGitHubReleaseUpdater\Updater;
 /**
  * Tests that frontend requests keep the updater object graph unloaded.
  */
-class FrontendLoadTest extends TestCase {
+class FrontendLoadTest extends UpdaterTestCase {
 
-	/**
-	 * Temporary plugin directory path.
-	 *
-	 * @var string
-	 */
-	private string $plugin_dir;
-
-	/**
-	 * Temporary plugin file path.
-	 *
-	 * @var string
-	 */
-	private string $plugin_file;
-
-	/**
-	 * Set up test fixtures.
-	 */
-	protected function setUp(): void {
-		parent::setUp();
-
-		$this->resetWordPressStubState();
-
-		$this->plugin_dir  = sys_get_temp_dir() . '/wp-gh-updater-frontend-test-' . uniqid( '', true );
-		$this->plugin_file = $this->plugin_dir . '/frontend-test-plugin.php';
-
-		mkdir( $this->plugin_dir );
-		file_put_contents(
-			$this->plugin_file,
-			"<?php\n/*\nPlugin Name: Frontend Test Plugin\nVersion: 1.0.0\n*/\n"
-		);
-	}
-
-	/**
-	 * Tear down fixtures.
-	 */
-	protected function tearDown(): void {
-		$this->resetWordPressStubState();
-
-		if ( is_file( $this->plugin_file ) ) {
-			unlink( $this->plugin_file );
-		}
-
-		if ( is_dir( $this->plugin_dir ) ) {
-			rmdir( $this->plugin_dir );
-		}
-
-		parent::tearDown();
-	}
+	protected const PLUGIN = 'frontend-test-plugin';
 
 	/**
 	 * Frontend requests do not initialize admin/updater dependencies or hooks.
@@ -158,31 +109,7 @@ class FrontendLoadTest extends TestCase {
 	 * @return GitHubUpdaterManager
 	 */
 	private function makeManager(): GitHubUpdaterManager {
-		return new GitHubUpdaterManager(
-			[
-				'plugin_file' => $this->plugin_file,
-				'menu_title'  => 'Frontend Test Updater',
-				'page_title'  => 'Frontend Test Settings',
-				'cli_command' => 'frontend-cli',
-			]
-		);
-	}
-
-	/**
-	 * Reset mutable WordPress test doubles between cases.
-	 */
-	private function resetWordPressStubState(): void {
-		$GLOBALS['wp_gh_updater_test_options']           = [];
-		$GLOBALS['wp_gh_updater_test_transients']        = [];
-		$GLOBALS['wp_gh_updater_test_http_response']     = null;
-		$GLOBALS['wp_gh_updater_test_localized_scripts'] = [];
-		$GLOBALS['wp_gh_updater_test_actions']           = [];
-		$GLOBALS['wp_gh_updater_test_filters']           = [];
-		$GLOBALS['wp_gh_updater_test_is_admin']          = true;
-		$GLOBALS['wp_gh_updater_test_wp_cli']            = true;
-
-		Config::clearAllInstances();
-		\WP_CLI::reset();
+		return new GitHubUpdaterManager( $this->pluginOptions( [ 'cli_command' => 'frontend-cli' ] ) );
 	}
 
 	/**

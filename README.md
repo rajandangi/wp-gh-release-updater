@@ -212,7 +212,7 @@ This is a fundamental WordPress limitation affecting **every** Composer package 
 #### Step 1: Install PHP-Scoper
 
 ```bash
-composer require --dev humbug/php-scoper
+composer require --dev "humbug/php-scoper:^0.19"
 ```
 
 #### Step 2: Create `scoper.inc.php`
@@ -234,13 +234,9 @@ return [
             ->in(__DIR__ . '/vendor/rajandangi/wp-gh-release-updater/src'),
     ],
 
-    // Don't prefix WordPress global functions, classes, and constants
-    'expose-global-constants' => true,
-    'expose-global-classes'   => true,
-    'expose-global-functions' => true,
-
-    // Don't prefix WordPress-bundled namespaces
+    // Don't prefix code that belongs to WordPress
     'exclude-namespaces' => [
+        '/^$/', // Global namespace: WordPress functions, classes, and constants
         'WP_CLI',
         'WpOrg',
         'PHPMailer',
@@ -255,7 +251,7 @@ return [
 {
     "autoload": {
         "psr-4": {
-            "MyPluginVendor\\WPGitHubReleaseUpdater\\": "vendor_prefixed/rajandangi/wp-gh-release-updater/"
+            "MyPluginVendor\\WPGitHubReleaseUpdater\\": "vendor_prefixed/rajandangi/wp-gh-release-updater/vendor/rajandangi/wp-gh-release-updater/src/"
         }
     },
     "scripts": {
@@ -286,8 +282,9 @@ This generates `vendor_prefixed/` with all classes rewritten under your prefix. 
 
 ### Key Points
 
-- The `expose-global-*` flags prevent PHP-Scoper from prefixing WordPress core symbols (`WP_Error`, `add_action`, `ABSPATH`, etc.)
-- The `exclude-namespaces` list keeps WP-CLI and other WordPress-bundled namespaces intact
+- The `'/^$/'` entry stops PHP-Scoper from prefixing WordPress core symbols (`WP_Error`, `add_action`, `ABSPATH`, etc.). Without it, the build looks for classes such as `MyPluginVendor\WP_Error`, which do not exist. The `expose-global-*` options do not prevent this
+- The other `exclude-namespaces` entries keep WP-CLI and other WordPress-bundled namespaces intact
+- The autoload path repeats the package name because PHP-Scoper 0.19 keeps the original `vendor/...` path inside its output folder. PHP-Scoper 0.18 does not, so there the path is `vendor_prefixed/rajandangi/wp-gh-release-updater/`
 - Run `composer install --no-dev --no-scripts` in CI/CD to skip scoping (since `vendor_prefixed/` is already committed)
 - Each plugin should use a **different prefix** (e.g., `AcmeVendor`, `MyPluginVendor`)
 

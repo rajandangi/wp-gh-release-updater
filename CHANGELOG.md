@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.2] - 2027-01-01
+
+### Changed
+- Public page views no longer read the plugin header or load `wp-admin/includes/plugin.php`. `Config` now does both only when a value is needed.
+- All WP-CLI messages are redacted in one place, so a new message cannot skip it. `decrypt-token --raw` still prints the token.
+- Reduced the package source by about a third by removing unused CSS, unused settings registrations, and duplicated code. Public methods, stored data, and output are unchanged, except that the settings page script no longer receives unused strings.
+
+### Fixed
+- A failed update no longer blocks retries with "update in progress" for up to 5 minutes. The update lock is now released when the request ends, after WordPress' own rollback.
+- A failed "Update now" or `wp <slug> update` no longer makes the update offer disappear. Saved release data is cleared only when the installed version actually changed.
+- An update refused because another one is running no longer releases the running update's lock.
+- The README's PHP-Scoper setup no longer renames WordPress classes such as `WP_Error`, and its autoload path matches PHP-Scoper 0.19. If you built with the old setup, add `'/^$/'` to `exclude-namespaces` and rebuild.
+
+### Compatibility
+- No public method was removed or renamed. Some now declare return types, which matters only if you extend these classes. Stored options and encrypted tokens are unchanged.
+- If your plugin calls `is_plugin_active()` or `get_plugin_data()` on public pages, load `wp-admin/includes/plugin.php` yourself. This package used to load it as a side effect.
+
 ## [1.8.1] - 2026-05-17
 
 ### Changed

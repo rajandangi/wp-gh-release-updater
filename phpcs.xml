@@ -19,9 +19,6 @@
     <arg name="extensions" value="php"/>
     <arg name="parallel" value="8"/> <!-- Enables parallel processing when available -->
 
-    <!-- Rules: Check PHP version compatibility -->
-    <config name="testVersion" value="8.3-"/>
-
     <!-- Rules: WordPress Coding Standards -->
     <rule ref="WordPress">
         <!-- Allow short array syntax -->

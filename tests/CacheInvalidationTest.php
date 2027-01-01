@@ -10,79 +10,16 @@ declare(strict_types=1);
 namespace WPGitHubReleaseUpdater\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
-use PHPUnit\Framework\TestCase;
-use WPGitHubReleaseUpdater\Config;
 use WPGitHubReleaseUpdater\GitHubAPI;
 
 /**
  * Tests for transient-backed GitHub release cache separation.
  */
-class CacheInvalidationTest extends TestCase {
+class CacheInvalidationTest extends UpdaterTestCase {
 
-	/**
-	 * Temporary plugin directory path.
-	 *
-	 * @var string
-	 */
-	private string $plugin_dir;
-
-	/**
-	 * Temporary plugin file path.
-	 *
-	 * @var string
-	 */
-	private string $plugin_file;
-
-	/**
-	 * Config instance.
-	 *
-	 * @var Config
-	 */
-	private Config $config;
-
-	/**
-	 * Set up test fixtures.
-	 */
 	protected function setUp(): void {
 		parent::setUp();
-
-		$this->resetWordPressStubState();
-
-		$this->plugin_dir  = sys_get_temp_dir() . '/wp-gh-updater-cache-test-' . uniqid( '', true );
-		$this->plugin_file = $this->plugin_dir . '/cache-test-plugin.php';
-
-		mkdir( $this->plugin_dir );
-		file_put_contents(
-			$this->plugin_file,
-			"<?php\n/*\nPlugin Name: Cache Test Plugin\nVersion: 1.0.0\n*/\n"
-		);
-
-		$this->config = Config::getInstance(
-			$this->plugin_file,
-			[
-				'menu_title'  => 'Cache Test Updater',
-				'page_title'  => 'Cache Test Settings',
-				'cli_command' => 'cache-test',
-			]
-		);
-	}
-
-	/**
-	 * Tear down fixtures.
-	 */
-	protected function tearDown(): void {
-		Config::clearAllInstances();
-		$this->resetWordPressStubState();
-
-		if ( is_file( $this->plugin_file ) ) {
-			unlink( $this->plugin_file );
-		}
-
-		if ( is_dir( $this->plugin_dir ) ) {
-			rmdir( $this->plugin_dir );
-		}
-
-		parent::tearDown();
+		$this->makeConfig();
 	}
 
 	/**
@@ -215,58 +152,11 @@ class CacheInvalidationTest extends TestCase {
 	}
 
 	/**
-	 * Build a successful GitHub release payload.
-	 *
-	 * @return array<string, mixed>
-	 */
-	private function releasePayload( string $tag_name, string $name ): array {
-		return [
-			'tag_name' => $tag_name,
-			'name'     => $name,
-			'assets'   => [],
-		];
-	}
-
-	/**
-	 * Configure the WP HTTP stub to return a successful JSON response.
-	 *
-	 * @param array<string, mixed> $payload Response body payload.
-	 */
-	private function stubHttpResponse( array $payload ): void {
-		$GLOBALS['wp_gh_updater_test_http_response'] = self::httpResponse( $payload );
-	}
-
-	/**
-	 * Build a successful HTTP response array for the WP HTTP API stub.
-	 *
-	 * @param array<string, mixed> $body JSON-encodable response body.
-	 * @return array{body: string|false, response: array{code: int, message: string}, headers: array<string, string>}
-	 */
-	private static function httpResponse( array $body ): array {
-		return [
-			'body'     => json_encode( $body ),
-			'response' => [ 'code' => 200, 'message' => 'OK' ],
-			'headers'  => [],
-		];
-	}
-
-	/**
 	 * Return transient names written by the WordPress test double.
 	 *
 	 * @return string[]
 	 */
 	private function transientNames(): array {
 		return array_keys( $GLOBALS['wp_gh_updater_test_transients'] );
-	}
-
-	/**
-	 * Reset mutable WordPress test doubles between cases.
-	 */
-	private function resetWordPressStubState(): void {
-		$GLOBALS['wp_gh_updater_test_options']       = [];
-		$GLOBALS['wp_gh_updater_test_transients']    = [];
-		$GLOBALS['wp_gh_updater_test_http_response'] = null;
-
-		Config::clearAllInstances();
 	}
 }

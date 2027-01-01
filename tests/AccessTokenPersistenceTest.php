@@ -7,30 +7,12 @@
 
 namespace WPGitHubReleaseUpdater\Tests;
 
-use PHPUnit\Framework\TestCase;
 use WPGitHubReleaseUpdater\Admin;
-use WPGitHubReleaseUpdater\Config;
-use WPGitHubReleaseUpdater\GitHubAPI;
-use WPGitHubReleaseUpdater\Updater;
 
 /**
  * Access token storage behavior tests.
  */
-class AccessTokenPersistenceTest extends TestCase {
-
-	/**
-	 * Temporary plugin file path.
-	 *
-	 * @var string
-	 */
-	private string $plugin_file;
-
-	/**
-	 * Config instance.
-	 *
-	 * @var Config
-	 */
-	private Config $config;
+class AccessTokenPersistenceTest extends UpdaterTestCase {
 
 	/**
 	 * Admin instance.
@@ -39,48 +21,10 @@ class AccessTokenPersistenceTest extends TestCase {
 	 */
 	private Admin $admin;
 
-	/**
-	 * Set up test fixtures.
-	 */
 	protected function setUp(): void {
 		parent::setUp();
-
-		$GLOBALS['wp_gh_updater_test_options'] = [];
-		Config::clearAllInstances();
-
-		$this->plugin_file = sys_get_temp_dir() . '/wp-gh-updater-test-plugin-' . uniqid( '', true ) . '.php';
-		file_put_contents(
-			$this->plugin_file,
-			"<?php\n/*\nPlugin Name: Test Updater Plugin\nVersion: 1.0.0\n*/\n"
-		);
-
-		$this->config = Config::getInstance(
-			$this->plugin_file,
-			[
-				'plugin_file' => $this->plugin_file,
-				'menu_title'  => 'Test Updater',
-				'page_title'  => 'Test Updater Settings',
-				'cli_command' => 'test-updater',
-			]
-		);
-
-		$github_api = new GitHubAPI( $this->config );
-		$updater    = new Updater( $this->config, $github_api );
-		$this->admin = new Admin( $this->config, $github_api, $updater );
-	}
-
-	/**
-	 * Tear down fixtures.
-	 */
-	protected function tearDown(): void {
-		Config::clearAllInstances();
-		$GLOBALS['wp_gh_updater_test_options'] = [];
-
-		if ( is_file( $this->plugin_file ) ) {
-			unlink( $this->plugin_file );
-		}
-
-		parent::tearDown();
+		$this->makeConfig();
+		$this->admin = $this->makeAdmin();
 	}
 
 	/**

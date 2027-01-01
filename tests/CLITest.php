@@ -7,10 +7,7 @@
 
 namespace WPGitHubReleaseUpdater\Tests;
 
-use PHPUnit\Framework\TestCase;
 use WPGitHubReleaseUpdater\CLI;
-use WPGitHubReleaseUpdater\Config;
-use WPGitHubReleaseUpdater\GitHubAPI;
 use WPGitHubReleaseUpdater\Updater;
 
 /**
@@ -19,67 +16,13 @@ use WPGitHubReleaseUpdater\Updater;
  * Uses a WP_CLI stub (defined in constants.php) to capture output
  * and simulate WP_CLI::error() halting execution via exception.
  */
-class CLITest extends TestCase {
+class CLITest extends UpdaterTestCase {
 
-	/**
-	 * Temporary plugin file path.
-	 *
-	 * @var string
-	 */
-	private string $plugin_file;
+	protected const PLUGIN = 'cli-test';
 
-	/**
-	 * Config instance.
-	 *
-	 * @var Config
-	 */
-	private Config $config;
-
-	/**
-	 * Set up test fixtures.
-	 */
 	protected function setUp(): void {
 		parent::setUp();
-
-		$GLOBALS['wp_gh_updater_test_options']       = [];
-		$GLOBALS['wp_gh_updater_test_transients']    = [];
-		$GLOBALS['wp_gh_updater_test_http_response'] = null;
-		$GLOBALS['wp_gh_updater_test_error_log']     = [];
-		Config::clearAllInstances();
-		\WP_CLI::reset();
-
-		$this->plugin_file = sys_get_temp_dir() . '/wp-gh-updater-cli-test-' . uniqid( '', true ) . '.php';
-		file_put_contents(
-			$this->plugin_file,
-			"<?php\n/*\nPlugin Name: CLI Test Plugin\nVersion: 2.0.0\n*/\n"
-		);
-
-		$this->config = Config::getInstance(
-			$this->plugin_file,
-			[
-				'menu_title'  => 'CLI Test Updater',
-				'page_title'  => 'CLI Test Settings',
-				'cli_command' => 'cli-test',
-			]
-		);
-	}
-
-	/**
-	 * Tear down fixtures.
-	 */
-	protected function tearDown(): void {
-		Config::clearAllInstances();
-		\WP_CLI::reset();
-		$GLOBALS['wp_gh_updater_test_options']       = [];
-		$GLOBALS['wp_gh_updater_test_transients']    = [];
-		$GLOBALS['wp_gh_updater_test_http_response'] = null;
-		$GLOBALS['wp_gh_updater_test_error_log']     = [];
-
-		if ( is_file( $this->plugin_file ) ) {
-			unlink( $this->plugin_file );
-		}
-
-		parent::tearDown();
+		$this->makeConfig();
 	}
 
 	// ── Helpers ──────────────────────────────────────────────────────
@@ -101,26 +44,10 @@ class CLITest extends TestCase {
 				$updater->method( 'checkForUpdatesFresh' )->willReturn( $check_updates_result );
 			}
 		} else {
-			$github_api = new GitHubAPI( $this->config );
-			$updater    = new Updater( $this->config, $github_api );
+			$updater = $this->makeUpdater();
 		}
 
 		return new CLI( $this->config, $updater );
-	}
-
-	/**
-	 * Build a successful HTTP response array for the WP HTTP API stub.
-	 *
-	 * @param array $body JSON-encodable response body.
-	 * @param int   $code HTTP status code.
-	 * @return array
-	 */
-	private function httpResponse( array $body, int $code = 200 ): array {
-		return [
-			'body'     => json_encode( $body ),
-			'response' => [ 'code' => $code, 'message' => 'OK' ],
-			'headers'  => [],
-		];
 	}
 
 	/**

@@ -7,37 +7,12 @@
 
 namespace WPGitHubReleaseUpdater\Tests;
 
-use PHPUnit\Framework\TestCase;
 use WPGitHubReleaseUpdater\Admin;
-use WPGitHubReleaseUpdater\Config;
-use WPGitHubReleaseUpdater\GitHubAPI;
-use WPGitHubReleaseUpdater\Updater;
 
 /**
  * Tests for the plugins.php action link behavior.
  */
-class AdminPluginsPageTest extends TestCase {
-
-	/**
-	 * Temporary plugin directory path.
-	 *
-	 * @var string
-	 */
-	private string $plugin_dir;
-
-	/**
-	 * Temporary plugin file path.
-	 *
-	 * @var string
-	 */
-	private string $plugin_file;
-
-	/**
-	 * Config instance.
-	 *
-	 * @var Config
-	 */
-	private Config $config;
+class AdminPluginsPageTest extends UpdaterTestCase {
 
 	/**
 	 * Admin instance.
@@ -46,60 +21,10 @@ class AdminPluginsPageTest extends TestCase {
 	 */
 	private Admin $admin;
 
-	/**
-	 * Set up test fixtures.
-	 */
 	protected function setUp(): void {
 		parent::setUp();
-
-		$GLOBALS['wp_gh_updater_test_options']           = [];
-		$GLOBALS['wp_gh_updater_test_transients']        = [];
-		$GLOBALS['wp_gh_updater_test_http_response']     = null;
-		$GLOBALS['wp_gh_updater_test_localized_scripts'] = [];
-		Config::clearAllInstances();
-
-		$this->plugin_dir  = sys_get_temp_dir() . '/wp-gh-updater-admin-test-' . uniqid( '', true );
-		$this->plugin_file = $this->plugin_dir . '/admin-test-plugin.php';
-
-		mkdir( $this->plugin_dir );
-		file_put_contents(
-			$this->plugin_file,
-			"<?php\n/*\nPlugin Name: Admin Test Plugin\nVersion: 1.0.0\n*/\n"
-		);
-
-		$this->config = Config::getInstance(
-			$this->plugin_file,
-			[
-				'menu_title'  => 'Admin Test Updater',
-				'page_title'  => 'Admin Test Settings',
-				'cli_command' => 'admin-test',
-			]
-		);
-
-		$github_api  = new GitHubAPI( $this->config );
-		$updater     = new Updater( $this->config, $github_api );
-		$this->admin = new Admin( $this->config, $github_api, $updater );
-	}
-
-	/**
-	 * Tear down fixtures.
-	 */
-	protected function tearDown(): void {
-		Config::clearAllInstances();
-		$GLOBALS['wp_gh_updater_test_options']           = [];
-		$GLOBALS['wp_gh_updater_test_transients']        = [];
-		$GLOBALS['wp_gh_updater_test_http_response']     = null;
-		$GLOBALS['wp_gh_updater_test_localized_scripts'] = [];
-
-		if ( is_file( $this->plugin_file ) ) {
-			unlink( $this->plugin_file );
-		}
-
-		if ( is_dir( $this->plugin_dir ) ) {
-			rmdir( $this->plugin_dir );
-		}
-
-		parent::tearDown();
+		$this->makeConfig();
+		$this->admin = $this->makeAdmin();
 	}
 
 	/**

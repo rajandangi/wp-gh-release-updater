@@ -7,6 +7,8 @@
 
 namespace WPGitHubReleaseUpdater;
 
+use WP_Error;
+
 // Prevent direct access
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -20,19 +22,7 @@ class GitHubAPI {
 	/**
 	 * GitHub API base URL
 	 */
-	private const API_BASE_URL = 'https://api.github.com';
-
-	/**
-	 * Cache discriminator for unauthenticated GitHub API requests.
-	 */
-	private const PUBLIC_CACHE_DISCRIMINATOR = 'public';
-
-	/**
-	 * Config instance
-	 *
-	 * @var Config|null
-	 */
-	private $config;
+	private const string API_BASE_URL = 'https://api.github.com';
 
 	/**
 	 * Repository owner
@@ -60,46 +50,27 @@ class GitHubAPI {
 	 *
 	 * @param Config $config Configuration instance
 	 */
-	public function __construct( $config ) {
-		$this->config = $config;
-		$this->loadConfiguration();
+	public function __construct( private $config ) {
+		$this->access_token = $config->getAccessToken();
+		$this->parseRepositoryUrl( (string) $config->getOption( 'repository_url', '' ) );
 	}
 
 	/**
-	 * Load configuration from WordPress options
-	 */
-	private function loadConfiguration(): void {
-		$repository_url = $this->config->getOption( 'repository_url', '' );
-		// Use Config's decryption method to get access token
-		$this->access_token = $this->config->getAccessToken();
-
-		if ( ! empty( $repository_url ) ) {
-			$this->parseRepositoryUrl( $repository_url );
-		}
-	}
-
-	/**
-	 * Parse repository URL to extract owner and repo
+	 * Parse owner and repo from owner/repo or a full GitHub URL
 	 *
 	 * @param string $url Repository URL
 	 * @return bool Success status
 	 */
-	private function parseRepositoryUrl( $url ) {
-		// Support both owner/repo and full GitHub URLs
-		$patterns = array(
-			'/^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)$/', // owner/repo format
-			'/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?(?:\/)?$/', // Full URL format
-		);
+	private function parseRepositoryUrl( string $url ): bool {
+		$patterns = [
+			'/^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)$/',
+			'/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?(?:\/)?$/',
+		];
 
 		foreach ( $patterns as $pattern ) {
 			if ( preg_match( $pattern, trim( $url ), $matches ) ) {
 				$this->owner = $matches[1];
-				// Remove .git suffix if present
-				$repo = $matches[2];
-				if ( substr( $repo, -4 ) === '.git' ) {
-					$repo = substr( $repo, 0, -4 );
-				}
-				$this->repo = $repo;
+				$this->repo  = preg_replace( '/\.git$/', '', $matches[2] );
 				return true;
 			}
 		}
@@ -123,10 +94,8 @@ class GitHubAPI {
 	/**
 	 * Report whether this API instance is configured with an access token.
 	 *
-	 * Used by the snapshot writer so the persisted release_snapshot records
-	 * the auth mode that was in force when the snapshot was captured, rather
-	 * than re-evaluating the token at download time (which can flip mid-cycle
-	 * if the user clears the token after a check).
+	 * The updater records this with each release snapshot, so the download uses
+	 * the auth mode of the check even if the token is cleared in between.
 	 *
 	 * @return bool True when a non-empty token is configured.
 	 */
@@ -160,13 +129,7 @@ class GitHubAPI {
 	 * @return array|WP_Error Release data or error
 	 */
 	public function getLatestRelease() {
-		if ( empty( $this->owner ) || empty( $this->repo ) ) {
-			return new \WP_Error( 'invalid_repo', 'Repository owner and name must be configured' );
-		}
-
-		$url = self::API_BASE_URL . "/repos/{$this->owner}/{$this->repo}/releases/latest";
-
-		return $this->makeRequest( $url );
+		return $this->requestRepository( '/releases/latest' );
 	}
 
 	/**
@@ -175,240 +138,133 @@ class GitHubAPI {
 	 * @return bool|WP_Error Success status or error
 	 */
 	public function testRepositoryAccess() {
-		if ( empty( $this->owner ) || empty( $this->repo ) ) {
-			return new \WP_Error( 'invalid_repo', 'Repository owner and name must be configured' );
-		}
+		$result = $this->requestRepository();
 
-		$url    = self::API_BASE_URL . "/repos/{$this->owner}/{$this->repo}";
-		$result = $this->makeRequest( $url );
-
-		if ( is_wp_error( $result ) ) {
-			return $result;
-		}
-
-		return true;
+		return is_wp_error( $result ) ? $result : true;
 	}
 
 	/**
-	 * Make HTTP request to GitHub API
+	 * Request an endpoint of the configured repository, using the cache when possible
 	 *
-	 * @param string $url API endpoint URL
-	 * @param array  $args Additional request arguments
+	 * @param string $path Path below the repository endpoint
 	 * @return array|WP_Error Response data or error
 	 */
-	private function makeRequest( $url, $args = array() ) {
-		// Generate cache key based on URL and auth status
-		$cache_key = $this->getCacheKey( $url );
-
-		// Try to get cached response
-		$cached_response = $this->getCachedResponse( $cache_key );
-		if ( false !== $cached_response ) {
-			return $cached_response;
+	private function requestRepository( string $path = '' ) {
+		if ( empty( $this->owner ) || empty( $this->repo ) ) {
+			return new WP_Error( 'invalid_repo', 'Repository owner and name must be configured' );
 		}
 
-		$default_args = array(
+		$url       = self::API_BASE_URL . "/repos/{$this->owner}/{$this->repo}{$path}";
+		$cache_key = $this->getCacheKey( $url );
+		$cached    = get_transient( $cache_key );
+
+		if ( false !== $cached ) {
+			return $cached;
+		}
+
+		$args = [
 			'timeout'    => 30,
 			'user-agent' => $this->config->getPluginName() . '/' . $this->config->getPluginVersion(),
-			'headers'    => array(
-				'Accept' => 'application/vnd.github.v3+json',
-			),
-		);
+			'headers'    => [ 'Accept' => 'application/vnd.github.v3+json' ],
+		];
 
-		// Add authorization header if token is available
 		if ( ! empty( $this->access_token ) ) {
-			$default_args['headers']['Authorization'] = 'token ' . $this->access_token;
+			$args['headers']['Authorization'] = 'token ' . $this->access_token;
 		}
 
-		$args = wp_parse_args( $args, $default_args );
-
-		// Apply filters to modify request arguments
-		$args = apply_filters( $this->config->getPluginSlug() . '_request_args', $args, $url );
-
-		$response = wp_remote_get( $url, $args );
+		$response = wp_remote_get( $url, apply_filters( $this->config->getPluginSlug() . '_request_args', $args, $url ) );
 
 		if ( is_wp_error( $response ) ) {
-			Logger::log(
-				$this->config,
+			$this->log(
 				'ERROR',
-				'GitHubAPI',
 				'HTTP transport error while calling GitHub API.',
-				array(
+				[
 					'url'   => $url,
 					'code'  => $response->get_error_code(),
 					'error' => $response->get_error_message(),
-				)
+				]
 			);
 
 			return $response;
 		}
 
-		$response_code = wp_remote_retrieve_response_code( $response );
-		$body          = wp_remote_retrieve_body( $response );
+		$status  = wp_remote_retrieve_response_code( $response );
+		$context = [
+			'url'                  => $url,
+			'status'               => $status,
+			'rate_limit_remaining' => 403 === $status ? wp_remote_retrieve_header( $response, 'x-ratelimit-remaining' ) : '',
+			'request_id'           => wp_remote_retrieve_header( $response, 'x-github-request-id' ),
+		];
 
-		// Handle different response codes
-		switch ( $response_code ) {
-			case 200:
-				$data = json_decode( $body, true );
-				if ( json_last_error() !== JSON_ERROR_NONE ) {
-					Logger::log(
-						$this->config,
-						'ERROR',
-						'GitHubAPI',
-						'GitHub API returned invalid JSON.',
-						array(
-							'url'        => $url,
-							'status'     => $response_code,
-							'request_id' => wp_remote_retrieve_header( $response, 'x-github-request-id' ),
-						)
-					);
+		if ( 200 === $status ) {
+			$data = json_decode( wp_remote_retrieve_body( $response ), true );
 
-					return new \WP_Error( 'json_error', 'Invalid JSON response from GitHub API' );
-				}
+			if ( json_last_error() !== JSON_ERROR_NONE ) {
+				$this->log( 'ERROR', 'GitHub API returned invalid JSON.', $context );
+				return new WP_Error( 'json_error', 'Invalid JSON response from GitHub API' );
+			}
 
-				// Cache successful response
-				$this->setCachedResponse( $cache_key, $data );
-
-				return $data;
-
-			case 401:
-				Logger::log(
-					$this->config,
-					'WARN',
-					'GitHubAPI',
-					'GitHub API authentication failed.',
-					array(
-						'url'        => $url,
-						'status'     => $response_code,
-						'request_id' => wp_remote_retrieve_header( $response, 'x-github-request-id' ),
-					)
-				);
-
-				return new \WP_Error( 'unauthorized', 'GitHub API authentication failed. Check your access token.' );
-
-			case 403:
-				$rate_limit_remaining = wp_remote_retrieve_header( $response, 'x-ratelimit-remaining' );
-				if ( $rate_limit_remaining === '0' ) {
-					Logger::log(
-						$this->config,
-						'WARN',
-						'GitHubAPI',
-						'GitHub API rate limit exceeded.',
-						array(
-							'url'                  => $url,
-							'status'               => $response_code,
-							'rate_limit_remaining' => $rate_limit_remaining,
-							'request_id'           => wp_remote_retrieve_header( $response, 'x-github-request-id' ),
-						)
-					);
-
-					$error = new \WP_Error( 'rate_limit', 'GitHub API rate limit exceeded. Try again later.' );
-					// Cache rate limit errors for 1 hour
-					$this->setCachedResponse( $cache_key, $error, 3600 );
-					return $error;
-				}
-
-				Logger::log(
-					$this->config,
-					'WARN',
-					'GitHubAPI',
-					'GitHub API access forbidden.',
-					array(
-						'url'                  => $url,
-						'status'               => $response_code,
-						'rate_limit_remaining' => $rate_limit_remaining,
-						'request_id'           => wp_remote_retrieve_header( $response, 'x-github-request-id' ),
-					)
-				);
-
-				return new \WP_Error( 'forbidden', 'Access to GitHub repository is forbidden.' );
-
-			case 404:
-				Logger::log(
-					$this->config,
-					'WARN',
-					'GitHubAPI',
-					'GitHub repository or release not found.',
-					array(
-						'url'        => $url,
-						'status'     => $response_code,
-						'request_id' => wp_remote_retrieve_header( $response, 'x-github-request-id' ),
-					)
-				);
-
-				return new \WP_Error( 'not_found', 'GitHub repository or release not found.' );
-
-			default:
-				Logger::log(
-					$this->config,
-					$response_code >= 500 ? 'ERROR' : 'WARN',
-					'GitHubAPI',
-					'Unexpected GitHub API response status.',
-					array(
-						'url'        => $url,
-						'status'     => $response_code,
-						'request_id' => wp_remote_retrieve_header( $response, 'x-github-request-id' ),
-					)
-				);
-
-				return new \WP_Error(
-					'api_error',
-					sprintf( 'GitHub API request failed with status code: %d', $response_code )
-				);
+			$this->cacheResponse( $cache_key, $data, $this->config->getCacheDuration() );
+			return $data;
 		}
+
+		if ( 403 === $status && '0' === $context['rate_limit_remaining'] ) {
+			$this->log( 'WARN', 'GitHub API rate limit exceeded.', $context );
+			$error = new WP_Error( 'rate_limit', 'GitHub API rate limit exceeded. Try again later.' );
+			$this->cacheResponse( $cache_key, $error, HOUR_IN_SECONDS );
+			return $error;
+		}
+
+		[$log_message, $code, $message] = match ( $status ) {
+			401     => [ 'GitHub API authentication failed.', 'unauthorized', 'GitHub API authentication failed. Check your access token.' ],
+			403     => [ 'GitHub API access forbidden.', 'forbidden', 'Access to GitHub repository is forbidden.' ],
+			404     => [ 'GitHub repository or release not found.', 'not_found', 'GitHub repository or release not found.' ],
+			default => [ 'Unexpected GitHub API response status.', 'api_error', sprintf( 'GitHub API request failed with status code: %d', $status ) ],
+		};
+
+		$this->log( $status >= 500 ? 'ERROR' : 'WARN', $log_message, $context );
+		return new WP_Error( $code, $message );
+	}
+
+	/**
+	 * Log a GitHub API problem. Empty context values are left out of the entry.
+	 *
+	 * @param string $level Log level
+	 * @param string $message Main message
+	 * @param array  $context Key/value context
+	 */
+	private function log( string $level, string $message, array $context ): void {
+		Logger::log( $this->config, $level, 'GitHubAPI', $message, $context );
 	}
 
 	/**
 	 * Generate cache key for a URL
 	 *
+	 * The hashed token keeps each token's responses, and public ones, apart
+	 * without exposing the token.
+	 *
 	 * @param string $url API endpoint URL
 	 * @return string Cache key
 	 */
-	private function getCacheKey( $url ) {
-		$auth_discriminator = self::PUBLIC_CACHE_DISCRIMINATOR;
-		if ( ! empty( $this->access_token ) ) {
-			// Token identity separates authenticated caches without exposing raw token material.
-			$auth_discriminator = 'authed_' . hash( 'sha256', $this->access_token );
-		}
+	private function getCacheKey( $url ): string {
+		$auth = empty( $this->access_token ) ? 'public' : 'authed_' . hash( 'sha256', $this->access_token );
 
-		$key_parts = array(
-			$url,
-			$auth_discriminator,
-		);
-
-		$hash = md5( implode( '|', $key_parts ) );
-		return $this->config->getCachePrefix() . $hash;
+		return $this->config->getCachePrefix() . md5( $url . '|' . $auth );
 	}
 
 	/**
-	 * Get cached response
-	 *
-	 * @param string $cache_key Cache key
-	 * @return mixed|false Cached data or false if not found
-	 */
-	private function getCachedResponse( $cache_key ) {
-		return get_transient( $cache_key );
-	}
-
-	/**
-	 * Set cached response
+	 * Cache a response and register its key, so clearCache() can find it
 	 *
 	 * @param string $cache_key Cache key
 	 * @param mixed  $data Data to cache
-	 * @param int    $duration Cache duration in seconds (optional, uses config default)
-	 * @return bool Success status
+	 * @param int    $duration Cache duration in seconds
 	 */
-	private function setCachedResponse( $cache_key, $data, $duration = null ) {
-		if ( null === $duration ) {
-			$duration = $this->config->getCacheDuration();
+	private function cacheResponse( string $cache_key, $data, int $duration ): void {
+		$registry = $this->getCacheRegistry();
+
+		if ( set_transient( $cache_key, $data, $duration ) && ! isset( $registry[ $cache_key ] ) ) {
+			$this->saveCacheRegistry( $registry + [ $cache_key => true ] );
 		}
-
-		$stored = set_transient( $cache_key, $data, $duration );
-
-		if ( $stored ) {
-			$this->registerCacheKey( $cache_key );
-		}
-
-		return $stored;
 	}
 
 	/**
@@ -416,89 +272,46 @@ class GitHubAPI {
 	 *
 	 * @return bool True if cache exists
 	 */
-	public function hasCachedData() {
-		$registry = $this->getCacheRegistry();
-
-		return ! empty( $registry );
+	public function hasCachedData(): bool {
+		return [] !== $this->getCacheRegistry();
 	}
 
 	/**
 	 * Clear all GitHub API cache
 	 *
 	 * @param string $endpoint Optional specific endpoint to clear
-	 * @return void
 	 */
-	public function clearCache( $endpoint = null ) {
-		if ( null === $endpoint ) {
-			foreach ( array_keys( $this->getCacheRegistry() ) as $cache_key ) {
-				delete_transient( $cache_key );
-			}
+	public function clearCache( $endpoint = null ): void {
+		$registry = $this->getCacheRegistry();
+		$keys     = null === $endpoint ? array_keys( $registry ) : [ $this->getCacheKey( $endpoint ) ];
 
-			delete_option( $this->getCacheRegistryOptionName() );
-		} else {
-			// Clear specific endpoint cache
-			$cache_key = $this->getCacheKey( $endpoint );
-			delete_transient( $cache_key );
-			$this->unregisterCacheKey( $cache_key );
-		}
+		array_map( delete_transient(...), $keys );
+		$this->saveCacheRegistry( array_diff_key( $registry, array_flip( $keys ) ) );
 	}
 
 	/**
-	 * Get the option name used to track exact transient keys created by this API instance.
-	 *
-	 * @return string Registry option name.
-	 */
-	private function getCacheRegistryOptionName(): string {
-		return $this->config->getOptionName( 'cache_registry' );
-	}
-
-	/**
-	 * Return cache key registry as a hash set.
+	 * Return the exact transient keys created by this package, as a hash set.
 	 *
 	 * @return array<string, true>
 	 */
 	private function getCacheRegistry(): array {
-		$registry = get_option( $this->getCacheRegistryOptionName(), array() );
+		$registry = $this->config->getOption( 'cache_registry', [] );
 
-		return is_array( $registry ) ? $registry : array();
+		return is_array( $registry ) ? $registry : [];
 	}
 
 	/**
-	 * Register an exact transient key so clearCache() can use delete_transient().
+	 * Save the cache key registry, or delete it when empty.
 	 *
-	 * @param string $cache_key Transient key.
+	 * @param array<string, true> $registry Cache key registry.
 	 */
-	private function registerCacheKey( string $cache_key ): void {
-		$registry = $this->getCacheRegistry();
+	private function saveCacheRegistry( array $registry ): void {
+		$option_name = $this->config->getOptionName( 'cache_registry' );
 
-		if ( isset( $registry[ $cache_key ] ) ) {
-			return;
+		if ( [] === $registry ) {
+			delete_option( $option_name );
+		} else {
+			update_option( $option_name, $registry, false );
 		}
-
-		$registry[ $cache_key ] = true;
-
-		update_option( $this->getCacheRegistryOptionName(), $registry, false );
-	}
-
-	/**
-	 * Remove an exact transient key from the registry.
-	 *
-	 * @param string $cache_key Transient key.
-	 */
-	private function unregisterCacheKey( string $cache_key ): void {
-		$registry = $this->getCacheRegistry();
-
-		if ( ! isset( $registry[ $cache_key ] ) ) {
-			return;
-		}
-
-		unset( $registry[ $cache_key ] );
-
-		if ( empty( $registry ) ) {
-			delete_option( $this->getCacheRegistryOptionName() );
-			return;
-		}
-
-		update_option( $this->getCacheRegistryOptionName(), $registry, false );
 	}
 }
